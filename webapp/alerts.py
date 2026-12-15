@@ -46,7 +46,9 @@ SEVERITY_LABELS = {"critico": "Crítico", "alto": "Alto", "medio": "Médio", "ba
 
 @bp.app_template_filter("alert_ip")
 def alert_ip(alert) -> str:
-    """IP do alerta, ou "vários IPs (N)" quando é uma varredura agrupada."""
+    """IP do alerta, "vários IPs (N)" numa varredura agrupada, ou "agente" num alerta de integridade."""
+    if alert["ip"] == "-":
+        return "agente"
     return f"vários IPs ({alert['ip_count']})" if alert["ip"] == "*" else alert["ip"]
 
 

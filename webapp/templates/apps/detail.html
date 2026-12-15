@@ -68,6 +68,43 @@
 export LA_CHAVE="{{ new_key or 'cole-a-chave-da-aplicacao' }}"
 python3 agent.py --servidor {{ server }} --arquivo {{ log_hint }}</pre><button class="btn small" type="button" data-copy="agent-cmd">Copiar</button></div>
     {% if app.kind == 'ssh' %}<p class="hint">Para ler o auth.log sem sudo, coloque seu usuário no grupo adm: <code>sudo usermod -aG adm $USER</code> (depois saia e entre de novo).</p>{% endif %}
+    <details>
+      <summary>Instalar como serviço (recomendado)</summary>
+      <p class="hint">O agente volta sozinho quando o servidor reinicia, roda sem ser root (só com leitura dos logs) e a chave fica num arquivo que só o root lê. Sem isso, cada reinício vira um alerta de agente parado.</p>
+      {% set unit = "log-analyzer-agent-" ~ app.id %}
+      <div class="copy field"><pre id="agent-service">sudo install -d /opt/log-analyzer
+sudo curl -fsSo /opt/log-analyzer/agent.py {{ server }}/agent.py
+sudo install -m 600 /dev/null /etc/{{ unit }}.env
+echo 'LA_CHAVE={{ new_key or "cole-a-chave-da-aplicacao" }}' | sudo tee /etc/{{ unit }}.env &gt;/dev/null
+sudo tee /etc/systemd/system/{{ unit }}.service &gt;/dev/null &lt;&lt;'FIM'
+[Unit]
+Description=Log Analyzer: agente da aplicação {{ app.id }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/log-analyzer/agent.py --servidor {{ server }} --arquivo {{ log_hint }}
+EnvironmentFile=/etc/{{ unit }}.env
+Environment=XDG_STATE_HOME=%S
+StateDirectory=log-analyzer-agent
+DynamicUser=yes
+SupplementaryGroups=adm
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+FIM
+sudo systemctl daemon-reload
+sudo systemctl enable --now {{ unit }}
+systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="button" data-copy="agent-service">Copiar</button></div>
+    </details>
     {% if not server.startswith('https://') %}<p class="hint">Fora da sua máquina, use HTTPS: a chave e os logs viajam nesse endereço.</p>{% endif %}
   </section>
 </div>

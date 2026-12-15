@@ -200,6 +200,43 @@ REMEDIATION = {
         ],
         "commands": [],
     },
+    # --- Integridade do monitoramento (vêm do agente, não da análise do log) ------
+    "agent_silent": {
+        "title": "O agente parou de enviar logs",
+        "severity": "alto",
+        "why": ("Sem logs, nenhum ataque novo aparece aqui. Quem invade um servidor costuma desligar o envio "
+                "de logs para agir sem ser visto; também pode ser só o servidor desligado ou sem internet."),
+        "steps": [
+            "Confira se o servidor está ligado e com internet.",
+            "Veja se o agente está rodando. Instalado como serviço, ele volta sozinho depois de reiniciar.",
+            "Se ninguém da equipe parou o agente, trate como suspeito: veja quem entrou no servidor nesse período.",
+            "Quando o agente voltar, as linhas do período sem sinal chegam e são analisadas: confira os alertas novos.",
+        ],
+        "commands": [
+            "systemctl status 'log-analyzer-agent-*'  # instalado como serviço",
+            "pgrep -af agent.py                   # o agente está rodando?",
+            "last -i | head -20                   # quem entrou no servidor",
+            "sudo journalctl --since '2 hours ago' | grep -iE 'sshd|sudo'",
+        ],
+    },
+    "log_cleared": {
+        "title": "Log apagado ou zerado no servidor",
+        "severity": "alto",
+        "why": ("O arquivo de log diminuiu sem ser uma rotação, ou sumiu. Apagar o log é o jeito mais comum de "
+                "esconder uma invasão (MITRE T1070.002). As linhas que o agente já enviou continuam guardadas aqui."),
+        "steps": [
+            "Pergunte à equipe se alguém limpou o log de propósito.",
+            "Se o logrotate usa copytruncate, isso acontece em toda rotação: marque como falso positivo.",
+            "Confira os alertas e o painel do período antes da limpeza: a evidência está aqui, fora do servidor.",
+            "Sem explicação, trate como invasão: siga os passos de \"Login aceito depois de brute force\".",
+        ],
+        "commands": [
+            "ls -li /var/log/auth.log*              # tamanho e inode dos arquivos",
+            "grep -rl copytruncate /etc/logrotate.d/ # rotação que zera o arquivo",
+            "last -i | head -20                     # quem entrou no servidor",
+            "sudo journalctl --since today | grep -iE 'sshd|sudo'",
+        ],
+    },
 }
 
 

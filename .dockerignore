@@ -1,0 +1,18 @@
+# Nada de segredos, bancos ou ambiente local na imagem.
+.env
+.env.*
+*.db
+*.db-*
+instance/
+.venv/
+.git/
+.github/
+.claude/
+tests/
+__pycache__/
+*.pyc
+.coverage
+htmlcov/
+dashboard.html
+dashboard_web.html
+sample_*.log

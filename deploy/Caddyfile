@@ -1,0 +1,13 @@
+# HTTPS automático para o domínio em LA_DOMINIO (Let's Encrypt). O HTTP vira HTTPS sozinho.
+{$LA_DOMINIO} {
+	encode zstd gzip
+	request_body {
+		max_size 12MB
+	}
+	header -Server
+	reverse_proxy app:8000
+	log {
+		output stdout
+		format console
+	}
+}

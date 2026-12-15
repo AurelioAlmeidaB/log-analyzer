@@ -95,5 +95,12 @@
       </tbody>
     </table>
   </div>
+  <form method="post" action="{{ url_for('team.create_org') }}" class="inline-form field">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="visually-hidden" for="new-org">Nome da nova organização</label>
+    <input id="new-org" name="name" type="text" maxlength="80" required placeholder="Ex.: Loja do João">
+    <button class="btn" type="submit">Criar organização</button>
+  </form>
+  <p class="hint">Uma organização por cliente: as aplicações, os alertas, a equipe e os avisos de uma não aparecem para a outra.</p>
 </section>
 {% endblock %}

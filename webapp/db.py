@@ -194,6 +194,46 @@ MIGRATIONS = {
         used_at    TEXT
     );
     """,
+    # Versão 5: avisos imediatos (e-mail e Telegram) e integridade do envio de logs.
+    5: """
+    -- Configuração dos avisos de cada organização. Sem linha aqui, valem os padrões.
+    CREATE TABLE notify_settings (
+        org_id          INTEGER PRIMARY KEY REFERENCES orgs(id) ON DELETE CASCADE,
+        min_severity    TEXT NOT NULL DEFAULT 'critico'
+                        CHECK (min_severity IN ('critico', 'alto', 'medio', 'baixo')),
+        email_enabled   INTEGER NOT NULL DEFAULT 1,
+        telegram_token  TEXT,                      -- cifrado, como o segredo do 2FA
+        telegram_chat   TEXT,
+        telegram_name   TEXT NOT NULL DEFAULT '',  -- nome da conversa, só para mostrar
+        silence_minutes INTEGER NOT NULL DEFAULT 30,   -- 0: não avisa quando o agente para
+        last_attempt_at REAL NOT NULL DEFAULT 0
+    );
+
+    -- Cada aviso enviado (ou que falhou), para conferir a entrega.
+    CREATE TABLE notify_log (
+        id      INTEGER PRIMARY KEY,
+        org_id  INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+        channel TEXT NOT NULL,          -- email, telegram
+        ok      INTEGER NOT NULL,
+        summary TEXT NOT NULL,
+        error   TEXT NOT NULL DEFAULT '',
+        at      REAL NOT NULL
+    );
+    CREATE INDEX idx_notify_log_org ON notify_log(org_id, id);
+
+    -- Cada pessoa escolhe se recebe os avisos da organização por e-mail.
+    ALTER TABLE memberships ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 1;
+
+    -- Aviso pendente do alerta: novo, reaberto ou voltou (o agente voltou a enviar).
+    -- Alertas que já existiam ficam sem aviso: atualizar não dispara uma enxurrada.
+    ALTER TABLE alerts ADD COLUMN notify_reason TEXT;
+    CREATE INDEX idx_alerts_notify ON alerts(notify_reason) WHERE notify_reason IS NOT NULL;
+
+    -- Sinal de vida do agente, mesmo sem linhas novas, para perceber quando ele para.
+    ALTER TABLE apps ADD COLUMN agent_seen_at REAL;
+    ALTER TABLE apps ADD COLUMN agent_heartbeat INTEGER;   -- o agente dá sinal a cada N segundos
+    ALTER TABLE apps ADD COLUMN silence_since REAL;        -- agent_seen_at quando o silêncio virou alerta
+    """,
 }
 
 

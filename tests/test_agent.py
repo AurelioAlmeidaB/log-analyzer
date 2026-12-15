@@ -17,6 +17,7 @@ VALID_KEY = "la_chave-de-teste"
 
 class FakeServer(BaseHTTPRequestHandler):
     received = []
+    requests = []       # cabeçalhos de cada envio (sinal de vida, eventos do arquivo)
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
@@ -26,6 +27,8 @@ class FakeServer(BaseHTTPRequestHandler):
             return
         lines = body.splitlines()
         FakeServer.received.extend(lines)
+        # O urllib muda a caixa dos nomes (X-La-Event vira X-la-event); HTTP não diferencia.
+        FakeServer.requests.append({**{k.lower(): v for k, v in self.headers.items()}, "lines": len(lines)})
         payload = json.dumps({"recebidas": len(lines)}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -51,6 +54,7 @@ class TestAgent(unittest.TestCase):
 
     def setUp(self):
         FakeServer.received = []
+        FakeServer.requests = []
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         patcher = mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp.name})
@@ -87,6 +91,45 @@ class TestAgent(unittest.TestCase):
         self.write("novo\n", mode="w")
         self.run_agent()
         self.assertEqual(FakeServer.received, ["antes da rotação, uma linha comprida", "novo"])
+
+    def run_forever(self, loops):
+        """Roda o agente contínuo (sem --uma-vez) por `loops` voltas: a última espera interrompe."""
+        sleeps = mock.Mock(side_effect=[None] * (loops - 1) + [KeyboardInterrupt])
+        with mock.patch.object(agent.time, "sleep", sleeps), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            agent.run(self.url, VALID_KEY, self.log, interval=5, once=False, from_end=False)
+
+    def test_heartbeat_without_new_lines(self):
+        self.write("", mode="w")
+        self.run_forever(1)
+        self.assertEqual(len(FakeServer.requests), 1)
+        self.assertEqual(FakeServer.requests[0]["x-la-heartbeat"], str(agent.HEARTBEAT_SECONDS))
+        self.assertEqual(FakeServer.requests[0]["lines"], 0)
+
+    def test_wiped_log_is_reported(self):
+        self.write("linha 1\nlinha 2\n")
+        self.run_agent()
+        self.write("", mode="w")                  # > /var/log/auth.log: mesmo arquivo, zerado
+        self.write("depois\n")
+        self.run_agent()
+        self.assertEqual(FakeServer.received, ["linha 1", "linha 2", "depois"])
+        last = FakeServer.requests[-1]
+        self.assertEqual(last["x-la-event"], "truncated")
+        self.assertIn("tinha 16 bytes lidos e agora tem 7", last["x-la-event-detail"])
+
+    def test_rotation_is_not_reported_as_wipe(self):
+        self.write("antes\n")
+        self.run_agent()
+        os.rename(self.log, self.log + ".1")
+        self.write("novo\n", mode="w")
+        self.run_agent()
+        self.assertNotIn("x-la-event", FakeServer.requests[-1])
+
+    def test_deleted_log_is_reported(self):
+        with mock.patch.object(agent, "MISSING_ALERT_SECONDS", 0):
+            self.run_forever(3)                   # o arquivo nunca existiu
+        events = [r.get("x-la-event") for r in FakeServer.requests]
+        self.assertEqual(events.count("missing"), 1)
 
     def test_from_end_skips_existing_content(self):
         self.write("velha\n")

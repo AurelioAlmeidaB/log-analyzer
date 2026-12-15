@@ -138,14 +138,32 @@ def _recovery_left(user_id: int) -> int:
                             (user_id,)).fetchone()[0]
 
 
+def _invite_in(next_url: str | None):
+    """O convite válido do link de volta (/convite/<token>), se houver.
+
+    Com o cadastro fechado (LA_ALLOW_SIGNUP=0), só quem tem um convite cria conta,
+    e só com o e-mail convidado.
+    """
+    if not next_url or not next_url.startswith("/convite/"):
+        return None
+    return get_db().execute(
+        "SELECT * FROM invitations WHERE token_hash = ? AND accepted_at IS NULL AND expires_at > ?",
+        (token_hash(next_url[len("/convite/"):]), time.time())).fetchone()
+
+
+def signup_open(next_url: str | None) -> bool:
+    return current_app.config["ALLOW_SIGNUP"] or _invite_in(next_url) is not None
+
+
 @bp.route("/cadastro", methods=["GET", "POST"])
 def register():
-    if not current_app.config["ALLOW_SIGNUP"]:
+    next_url = safe_next(request.values.get("next"))
+    invite = None if current_app.config["ALLOW_SIGNUP"] else _invite_in(next_url)
+    if not current_app.config["ALLOW_SIGNUP"] and invite is None:
         abort(404)
     if session.get("uid"):
         return redirect(url_for("monitor.index"))
-    next_url = safe_next(request.values.get("next"))
-    error, email, status = None, "", 200
+    error, email, status = None, invite["email"] if invite else "", 200
     if request.method == "POST":
         email = request.form.get("email", "").strip()
         password = request.form.get("password", "")
@@ -157,6 +175,8 @@ def register():
             record_failure(ip_key)      # conta toda tentativa: impede testar e-mails em massa
             if len(email) > 254 or not EMAIL_RE.match(email):
                 error = "Digite um e-mail válido."
+            elif invite is not None and email.lower() != invite["email"].lower():
+                error = "O cadastro está fechado: use o mesmo e-mail que recebeu o convite."
             elif password != request.form.get("confirm", ""):
                 error = "As duas senhas não são iguais."
             else:
@@ -264,7 +284,7 @@ def login():
                     session["next"] = next_url
                 return redirect(url_for("auth.verify_2fa"))
     return render_template("auth/login.html", error=error, email=email, next=next_url,
-                           allow_signup=current_app.config["ALLOW_SIGNUP"]), status
+                           allow_signup=signup_open(next_url)), status
 
 
 @bp.route("/entrar/codigo", methods=["GET", "POST"])

@@ -6,3 +6,7 @@ instance/
 .coverage
 htmlcov/
 .ruff_cache/
+
+# Configuração de produção (segredos)
+.env
+backups/

@@ -181,6 +181,7 @@ details[open] summary { margin-bottom: 12px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: 1px; }
 .dot.baixo { background: var(--good); }
 .dot.medio { background: var(--warning); }
+.dot.alto { background: var(--serious); }
 .dot.critico { background: var(--critical); }
 .password { display: flex; gap: 8px; }
 .password input { flex: 1; min-width: 0; }

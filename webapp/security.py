@@ -39,6 +39,7 @@ PERMISSIONS = {
     "upload": "admin",          # enviar arquivo de log
     "manage_apps": "admin",     # criar e excluir aplicações, trocar chave, apagar logs
     "manage_team": "admin",     # convidar, mudar papéis, remover membros, renomear a organização
+    "manage_notify": "admin",   # configurar os avisos (gravidade, Telegram, agente parado)
     "view_audit": "admin",      # ver o registro de atividade
 }
 

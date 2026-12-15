@@ -11,6 +11,9 @@ Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+)
   parar e iniciar de novo sem duplicar nem perder linhas.
 - Percebe rotação do log (logrotate) e recomeça do início do arquivo novo.
 - Se o servidor cair, tenta de novo com espera crescente, sem perder linhas.
+- Dá sinal de vida a cada minuto, mesmo sem linhas novas: se o agente parar (ou
+  for parado por um invasor), o Log Analyzer avisa a equipe.
+- Avisa quando o log é zerado ou apagado, o jeito mais comum de esconder uma invasão.
 
 Prefira passar a chave pela variável LA_CHAVE: um argumento na linha de comando
 aparece para outros usuários em `ps`.
@@ -31,7 +34,9 @@ from urllib.parse import urlparse
 BATCH_BYTES = 512 * 1024        # até ~512 KB por envio
 MAX_LINES_PER_BATCH = 5_000     # o servidor aceita até 10 mil
 MAX_LINE_BYTES = 8_192          # o servidor guarda no máximo isso de cada linha
-USER_AGENT = "log-analyzer-agent/1.0"
+HEARTBEAT_SECONDS = 60          # sinal de vida quando não há linhas novas
+MISSING_ALERT_SECONDS = 120     # arquivo sumido por mais que isso não é rotação: avisa
+USER_AGENT = "log-analyzer-agent/1.1"
 
 
 class InvalidKey(Exception):
@@ -75,6 +80,19 @@ def save_state(path: str, state: dict) -> None:
     os.replace(tmp, path)       # troca atômica: nunca fica meio escrito
 
 
+def truncation(log_path: str, state: dict) -> str | None:
+    """Descrição do problema se o arquivo encolheu sem rotação (mesmo inode, menor que o já lido).
+
+    Rotação normal cria um arquivo novo (inode novo). O mesmo arquivo ficar menor quer
+    dizer que alguém apagou o conteúdo, ex.: `> /var/log/auth.log` (ou logrotate com copytruncate).
+    """
+    st = os.stat(log_path)
+    offset = state.get("offset", 0)
+    if state.get("inode") == st.st_ino and st.st_size < offset:
+        return f"{os.path.abspath(log_path)} tinha {offset} bytes lidos e agora tem {st.st_size}"
+    return None
+
+
 def read_new_lines(log_path: str, state: dict) -> tuple[list[str], dict]:
     """Linhas completas depois do ponto salvo, e o novo ponto. Não avança em linha pela metade.
 
@@ -107,13 +125,21 @@ def read_new_lines(log_path: str, state: dict) -> tuple[list[str], dict]:
     return lines, {"inode": st.st_ino, "offset": offset + consumed}
 
 
-def send(server: str, key: str, lines: list[str], timeout: float = 20) -> int:
+def send(server: str, key: str, lines: list[str], timeout: float = 20,
+         event: tuple[str, str] | None = None, heartbeat: int | None = None) -> int:
+    """Envia as linhas (pode ser nenhuma: vira só sinal de vida). event: (tipo, detalhe) do arquivo."""
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "text/plain; charset=utf-8",
+               "User-Agent": USER_AGENT}
+    if heartbeat:
+        headers["X-LA-Heartbeat"] = str(heartbeat)
+    if event:
+        headers["X-LA-Event"] = event[0]
+        headers["X-LA-Event-Detail"] = event[1].encode("ascii", "replace").decode()[:200]
     request = urllib.request.Request(
         server.rstrip("/") + "/api/ingest",
         data="\n".join(lines).encode("utf-8"),
         method="POST",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "text/plain; charset=utf-8",
-                 "User-Agent": USER_AGENT},
+        headers=headers,
     )
     try:
         with _OPENER.open(request, timeout=timeout) as response:
@@ -134,13 +160,36 @@ def run(server: str, key: str, log_path: str, interval: float, once: bool, from_
         state = {"inode": st.st_ino, "offset": st.st_size}
         save_state(state_path, state)
     backoff = interval
+    heartbeat = None if once else HEARTBEAT_SECONDS
+    last_contact = float("-inf")    # dá sinal logo ao começar
+    missing_since, missing_reported = None, False
+    event = None                    # (tipo, detalhe) ainda não entregue ao servidor
     while True:
         try:
-            lines, new_state = read_new_lines(log_path, state)
-            if lines:
-                received = send(server, key, lines)
-                noun = "linha enviada" if received == 1 else "linhas enviadas"
-                print(f"{time.strftime('%H:%M:%S')}  {received} {noun}", flush=True)
+            try:
+                shrunk = truncation(log_path, state)
+                lines, new_state = read_new_lines(log_path, state)
+                missing_since, missing_reported = None, False
+            except FileNotFoundError:
+                if once:
+                    raise
+                now = time.monotonic()
+                if missing_since is None:
+                    missing_since = now
+                    print(f"{log_path} não existe (rotação em andamento?). Tentando de novo.", file=sys.stderr)
+                elif not missing_reported and now - missing_since >= MISSING_ALERT_SECONDS:
+                    event = event or ("missing", f"{os.path.abspath(log_path)} sumiu há {now - missing_since:.0f} s")
+                    missing_reported = True
+                shrunk, lines, new_state = None, [], state
+            if shrunk:
+                event = event or ("truncated", shrunk)
+                print(f"Atenção: {shrunk}. Avisando o Log Analyzer.", file=sys.stderr)
+            if lines or event or (heartbeat and time.monotonic() - last_contact >= heartbeat):
+                received = send(server, key, lines, event=event, heartbeat=heartbeat)
+                last_contact, event = time.monotonic(), None
+                if lines:
+                    noun = "linha enviada" if received == 1 else "linhas enviadas"
+                    print(f"{time.strftime('%H:%M:%S')}  {received} {noun}", flush=True)
             state = new_state
             save_state(state_path, state)
             backoff = interval
@@ -158,7 +207,8 @@ def run(server: str, key: str, log_path: str, interval: float, once: bool, from_
                   "use o endereço final (com https://) em --servidor.", file=sys.stderr)
             return 2
         except FileNotFoundError:
-            print(f"{log_path} não existe (rotação em andamento?). Tentando de novo.", file=sys.stderr)
+            print(f"{log_path} não existe.", file=sys.stderr)
+            return 1
         except PermissionError:
             print(f"Sem permissão para ler {log_path}. Para o auth.log: sudo usermod -aG adm $USER",
                   file=sys.stderr)

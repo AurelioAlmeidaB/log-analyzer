@@ -19,7 +19,7 @@
     <dt>Responsável</dt><dd>{{ alert.assignee_email or "ninguém" }}{% if alert.assignee_id == g.user.id %} (você){% endif %}</dd>
     <dt>Ocorrências</dt><dd>{{ alert.occurrences }}</dd>
     {% if alert.ip == '*' %}<dt>IPs</dt><dd class="mono small">{{ ip_list|join(", ") }}{% if alert.ip_count > ip_list|length %} e mais {{ alert.ip_count - ip_list|length }}{% endif %}</dd>{% endif %}
-    <dt>No log</dt><dd>{{ alert.first_time }}{% if alert.last_time != alert.first_time %} → {{ alert.last_time }}{% endif %}</dd>
+    <dt>{{ "Quando" if alert.ip == '-' else "No log" }}</dt><dd>{{ alert.first_time }}{% if alert.last_time != alert.first_time %} → {{ alert.last_time }}{% endif %}</dd>
     <dt>Última ocorrência nova</dt><dd>{{ alert.updated_at|ago }}</dd>
   </dl>
   {% if can_triage %}
@@ -65,6 +65,13 @@
     </form>
   </section>
   {% endif %}
+  {% if alert.ip == '-' %}
+  <section class="card">
+    <h2>Evidência</h2>
+    <p class="sub field">Este alerta vem do agente, não de uma linha do log: o que ele viu está no histórico abaixo.
+      As linhas que já tinham chegado continuam guardadas no <a href="{{ url_for('monitor.dashboard', app_id=alert.app_id) }}">painel</a>.</p>
+  </section>
+  {% else %}
   <section class="card">
     <h2>Evidência</h2>
     <p class="sub field">Linhas do log que geraram o alerta.</p>
@@ -79,6 +86,7 @@
       {% endfor %}
     </ol>
   </section>
+  {% endif %}
 </div>
 
 {% if fix %}
@@ -104,6 +112,8 @@
         {% elif h.kind == 'reaberto' %}<strong>reaberto</strong>
         {% elif h.kind == 'atribuido' %}assumiu o alerta
         {% elif h.kind == 'liberado' %}deixou o alerta sem responsável
+        {% elif h.kind == 'ocorrencia' %}aconteceu de novo
+        {% elif h.kind == 'voltou' %}o agente voltou a enviar
         {% else %}nota{% endif %}
       </div>
       {% if h.note %}<p class="note">{{ h.note }}</p>{% endif %}

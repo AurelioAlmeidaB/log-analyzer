@@ -2,6 +2,7 @@
 #   1. o analisador sem nenhuma dependência instalada (a promessa do README)
 #   2. todos os testes, com análise estática e piso de cobertura, em 4 versões do Python
 #   3. segurança: bandit no código e pip-audit nas bibliotecas
+#   4. a imagem Docker: constrói, sobe só leitura e sem root, e espera ficar saudável
 name: Testes
 
 on:
@@ -83,4 +84,31 @@ jobs:
       - name: Falhas de segurança no código (bandit, gravidade alta)
         run: bandit -r . -x ./tests -lll
       - name: Vulnerabilidades conhecidas nas bibliotecas (pip-audit)
-        run: pip-audit -r requirements.txt
+        run: pip-audit -r requirements-prod.txt
+
+  docker:
+    name: Imagem Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configuração do docker compose
+        run: |
+          printf 'LA_DOMINIO=logs.exemplo.com\nLA_SECRET_KEY=ci\n' > .env
+          docker compose config -q
+      - name: Constrói a imagem
+        run: docker build -t log-analyzer:ci .
+      - name: Sobe só leitura e sem root, e espera ficar saudável
+        run: |
+          docker run -d --name la --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -e LA_SECRET_KEY=ci -p 127.0.0.1:8000:8000 log-analyzer:ci
+          for i in $(seq 1 90); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' la)" = healthy ] && break
+            sleep 1
+          done
+          docker inspect -f '{{.State.Health.Status}}' la | grep -qx healthy
+          curl -fsS http://127.0.0.1:8000/saude
+          test "$(docker exec la id -u)" = 10001
+      - name: Logs do contêiner
+        if: failure()
+        run: docker logs la

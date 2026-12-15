@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Avisos{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Avisos</h1><p class="sub">Quando algo grave acontece em {{ g.org.name }}, a equipe fica sabendo na hora, por e-mail e Telegram.</p></div></div>
+
+{% set telegram_ready = cfg.telegram_token and cfg.telegram_chat %}
+{% if not email_ready and not telegram_ready %}
+<div class="alert warn" role="status">
+  <p><strong>Nenhum aviso está saindo agora.</strong>
+  {% if smtp_missing %}O servidor não tem e-mail configurado (LA_SMTP_HOST){% else %}O e-mail está desligado aqui{% endif %}
+  e o Telegram não foi configurado. Os alertas continuam na fila, mas ninguém é avisado.</p>
+</div>
+{% elif log and not log[0].ok %}
+<div class="alert error" role="status"><p><strong>A última entrega falhou</strong> ({{ log[0].channel }}): {{ log[0].error }}</p></div>
+{% endif %}
+
+<section class="card">
+  <div class="section-head">
+    <div>
+      <h2>Seus avisos por e-mail</h2>
+      <p class="sub">
+        {% if my_email %}Você recebe os avisos desta organização em <strong>{{ g.user.email }}</strong>.
+        {% else %}Você não recebe os avisos desta organização por e-mail.{% endif %}
+        {% if not email_ready %}<br>Por enquanto nenhum e-mail sai: {% if smtp_missing %}falta configurar o envio no servidor.{% else %}um administrador desligou o e-mail abaixo.{% endif %}{% endif %}
+      </p>
+    </div>
+    <form method="post" action="{{ url_for('notify.my_email') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="notify_email" value="{{ '0' if my_email else '1' }}">
+      <button class="btn" type="submit">{{ "Parar de receber" if my_email else "Receber por e-mail" }}</button>
+    </form>
+  </div>
+</section>
+
+<div class="two">
+  <section class="card">
+    <h2>O que gera aviso</h2>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('notify.configure') }}" class="stack field">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <fieldset class="plain">
+        <legend><strong>Ataques</strong> (detectados no que o agente envia)</legend>
+        <div class="radio-cards field">
+          {% for key, label in severity_choices.items() %}
+          {% set name, _, rest = label.partition(": ") %}
+          <label><input type="radio" name="min_severity" value="{{ key }}" {% if key == cfg.min_severity %}checked{% endif %}>
+            <span><strong>{{ name }}{% if key == 'critico' %} (recomendado){% endif %}</strong><span class="muted">{{ rest }}</span></span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div>
+        <label for="silence">Agente sem dar sinal por</label>
+        <select id="silence" name="silence_minutes">
+          {% for minutes, label in silence_choices.items() %}<option value="{{ minutes }}" {% if minutes == cfg.silence_minutes %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <p class="hint">Quem invade costuma desligar o envio de logs. O agente dá sinal a cada minuto mesmo sem linhas novas.</p>
+      </div>
+      <label class="check"><input type="checkbox" name="email_enabled" value="1" {% if cfg.email_enabled %}checked{% endif %}> Enviar por e-mail para os membros que querem receber</label>
+      <p class="hint">Log apagado ou zerado no servidor sempre gera aviso. Um alerta marcado como falso positivo não avisa de novo.</p>
+      <div><button class="btn primary" type="submit">Salvar</button></div>
+    </form>
+    {% else %}
+    <dl class="facts field">
+      <dt>Ataques</dt><dd>{{ severity_choices[cfg.min_severity].partition(": ")[0] }}</dd>
+      <dt>Agente sem sinal</dt><dd>{{ silence_choices[cfg.silence_minutes] }}</dd>
+      <dt>E-mail</dt><dd>{{ "ligado" if cfg.email_enabled else "desligado" }}</dd>
+      <dt>Telegram</dt><dd>{{ "ligado (" ~ cfg.telegram_name ~ ")" if telegram_ready else "desligado" }}</dd>
+    </dl>
+    <p class="hint">Só administradores mudam esta configuração.</p>
+    {% endif %}
+  </section>
+
+  {% if can_manage %}
+  <section class="card stack">
+    <h2>Telegram</h2>
+    {% if telegram_ready %}
+      <p>Os avisos vão para <strong>{{ cfg.telegram_name }}</strong>.</p>
+      <div class="actions">
+        <form method="post" action="{{ url_for('notify.test') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn primary" type="submit">Enviar teste</button>
+        </form>
+        <form method="post" action="{{ url_for('notify.telegram_remove') }}" data-confirm="Desligar os avisos pelo Telegram? O token do bot é apagado.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn" type="submit">Desligar Telegram</button>
+        </form>
+      </div>
+    {% elif cfg.telegram_token %}
+      <p><strong>Falta só um passo.</strong> No Telegram, abra o seu bot e mande <code>/start</code> (ou adicione o bot ao grupo da equipe e mande uma mensagem lá). Depois clique abaixo.</p>
+      <div class="actions">
+        <form method="post" action="{{ url_for('notify.telegram_chat') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn primary" type="submit">Encontrar conversa</button>
+        </form>
+        <form method="post" action="{{ url_for('notify.telegram_remove') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn" type="submit">Cancelar</button>
+        </form>
+      </div>
+    {% else %}
+      <ol class="how">
+        <li>No Telegram, fale com <strong>@BotFather</strong>, mande <code>/newbot</code> e escolha um nome.</li>
+        <li>Copie o token que ele mostra e cole aqui.</li>
+        <li>Mande <code>/start</code> para o seu bot (ou adicione-o ao grupo da equipe).</li>
+      </ol>
+      <form method="post" action="{{ url_for('notify.telegram_token') }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="token">Token do bot</label>
+        <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" required maxlength="100" placeholder="123456789:AAE…">
+        <div><button class="btn primary" type="submit">Conectar</button></div>
+      </form>
+    {% endif %}
+    <p class="hint">O token fica cifrado no banco e não aparece de novo. As mensagens passam pelos servidores do Telegram:
+      levam o nome da aplicação, o tipo de ataque e o IP, nunca linhas do log.</p>
+    {% if email_ready and not telegram_ready %}
+    <form method="post" action="{{ url_for('notify.test') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn" type="submit">Enviar e-mail de teste para mim</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+
+{% if can_manage %}
+<section class="card mt">
+  <h2>Quem recebe por e-mail</h2>
+  {% if recipients %}
+  <p class="field">{{ recipients|join(", ") }}</p>
+  {% else %}
+  <p class="muted field">Ninguém: cada membro liga os avisos para si nesta página.</p>
+  {% endif %}
+  {% if not public_url %}<p class="hint">Sem LA_PUBLIC_URL, os avisos saem sem o link para o alerta.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="card mt">
+  <h2>Entregas recentes</h2>
+  {% if log %}
+  <div class="table-wrap field">
+    <table>
+      <thead><tr><th>Quando</th><th>Canal</th><th>Resultado</th><th>Mensagem</th></tr></thead>
+      <tbody>
+      {% for item in log %}
+        <tr>
+          <td class="nowrap">{{ item.at|ago_epoch }}</td>
+          <td>{{ {"email": "E-mail", "telegram": "Telegram"}[item.channel] }}</td>
+          <td>{% if item.ok %}<span class="badge baixo">Entregue</span>{% else %}<span class="badge critico">Falhou</span>{% endif %}</td>
+          <td>{{ item.summary }}{% if item.error %}<div class="small muted">{{ item.error }}</div>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted field">Nenhum aviso enviado ainda.</p>
+  {% endif %}
+</section>
+{% endblock %}

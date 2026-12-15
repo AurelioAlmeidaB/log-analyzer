@@ -20,7 +20,7 @@ except ImportError:  # pragma: no cover
 import dashboard
 import web_log_analyzer as web
 from webapp import create_app, totp
-from webapp.db import SCHEMA_V1
+from webapp.db import MIGRATIONS, SCHEMA_V1
 from webapp.security import safe_next
 
 from tests.test_webapp import PASSWORD, ROOT, WebAppTestCase
@@ -373,7 +373,7 @@ class TestMigration(unittest.TestCase):
 
         create_app({"TESTING": True, "DATABASE": path, "SECRET_KEY": "x"})
         db = sqlite3.connect(path)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], max(MIGRATIONS))
         org_id, role = db.execute("SELECT org_id, role FROM memberships WHERE user_id = 7").fetchone()
         self.assertEqual(role, "admin")
         self.assertEqual(db.execute("SELECT org_id FROM apps WHERE name = 'Antiga'").fetchone()[0], org_id)

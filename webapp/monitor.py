@@ -13,12 +13,13 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 from datetime import datetime, timezone
 
-from flask import (Blueprint, Response, abort, flash, g, get_flashed_messages, jsonify, redirect, render_template,
-                   request, send_file, url_for)
+from flask import (Blueprint, Response, abort, current_app, flash, g, get_flashed_messages, jsonify, redirect,
+                   render_template, request, send_file, url_for)
 
-from . import analysis
+from . import analysis, notify
 from .analysis import PROJECT_ROOT
 from .db import get_db
 from .security import audit, csp_nonce, login_required, require, switch_org
@@ -37,6 +38,11 @@ MAX_LINES_PER_APP = 200_000      # guarda só as mais recentes
 MAX_LINE_LENGTH = 8_192
 MAX_INGEST_LINES = 10_000        # por requisição do agente
 AGENT_ONLINE_SECONDS = 120       # recebeu algo nos últimos 2 min: agente ativo
+# O que o agente percebe no arquivo e informa no cabeçalho X-LA-Event.
+LOG_EVENTS = {
+    "truncated": "O arquivo de log diminuiu de tamanho sem ser uma rotação: alguém apagou o conteúdo.",
+    "missing": "O arquivo de log sumiu e não voltou: alguém pode ter apagado o log.",
+}
 
 
 def _new_api_key() -> tuple[str, str, str]:
@@ -108,7 +114,12 @@ def _ago(seconds: float | None) -> str:
 
 
 def agent_status(app) -> tuple[str, str]:
-    """(nível do badge, texto) sobre o último envio de linhas."""
+    """(nível do badge, texto) sobre o agente: o sinal de vida, ou o último envio de linhas."""
+    if app["agent_heartbeat"] and app["agent_seen_at"]:
+        quiet = time.time() - app["agent_seen_at"]
+        if app["silence_since"] is not None or quiet > 3 * app["agent_heartbeat"]:
+            return "alto", f"Agente sem sinal {epoch_ago(app['agent_seen_at'])}"
+        return "baixo", "Agente conectado"
     seconds = seconds_since(app["last_received_at"])
     if seconds is None:
         return "medio", "Nenhum log recebido ainda"
@@ -124,8 +135,11 @@ def _detail(app, new_key: str | None = None):
     open_alerts = db.execute(
         "SELECT * FROM alerts WHERE app_id = ? AND status IN ('novo', 'em_analise') "
         f"ORDER BY {SEVERITY_SQL}, updated_at DESC LIMIT 6", (app["id"],)).fetchall()
+    # O endereço vai para comandos que rodam como root no servidor monitorado: usa o
+    # configurado (LA_PUBLIC_URL) e só cai no do pedido em desenvolvimento.
+    server = current_app.config.get("PUBLIC_URL") or request.host_url.rstrip("/")
     return render_template("apps/detail.html", app=app, kinds=KINDS, line_count=count, new_key=new_key,
-                           server=request.host_url.rstrip("/"), log_hint=LOG_HINT[app["kind"]],
+                           server=server, log_hint=LOG_HINT[app["kind"]],
                            summary=summary, status=agent_status(app), open_alerts=open_alerts,
                            status_labels=STATUS_LABELS)
 
@@ -304,7 +318,28 @@ def ingest():
     lines = request.get_data(cache=False).decode("utf-8", errors="replace").splitlines()
     if len(lines) > MAX_INGEST_LINES:
         return jsonify(erro=f"no máximo {MAX_INGEST_LINES} linhas por envio"), 413
+    # Sinal de vida: o agente manda um envio vazio de tempos em tempos, e o intervalo no
+    # cabeçalho. Sem sinal por muito tempo, notify.check_silence abre um alerta.
+    heartbeat = request.headers.get("X-LA-Heartbeat", type=int)
+    heartbeat = min(max(heartbeat, 10), 3600) if heartbeat else None
+    db = get_db()
+    db.execute("UPDATE apps SET agent_seen_at = ?, agent_heartbeat = COALESCE(?, agent_heartbeat) WHERE id = ?",
+               (time.time(), heartbeat, app["id"]))
+    db.commit()
     received = _store_lines(app["id"], lines, "agente")
     if received:
         analysis.schedule(app["id"])          # analisa em segundo plano; o agente não espera
+    if app["silence_since"] is not None:
+        notify.agent_back(app)
+    event = request.headers.get("X-LA-Event", "")
+    if event in LOG_EVENTS:
+        detail = "".join(c for c in request.headers.get("X-LA-Event-Detail", "")[:200] if c.isprintable())
+        notify.raise_integrity(app, "log_cleared", LOG_EVENTS[event] + (f" Agente: {detail}." if detail else ""))
     return jsonify(recebidas=received)
+
+
+@bp.route("/saude")
+def health():
+    """Para o Docker e o monitoramento externo saberem se o site e o banco respondem."""
+    get_db().execute("SELECT 1").fetchone()
+    return jsonify(ok=True)

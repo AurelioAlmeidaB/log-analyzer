@@ -23,6 +23,7 @@ from .security import (ROLE_LABELS, ROLE_RANK, audit, login_required, require, s
 bp = Blueprint("team", __name__)
 
 INVITE_TTL = 7 * 24 * 3600
+MAX_OWN_ORGS = 50       # organizações que uma conta pode administrar
 
 INVITE_EMAIL = """Olá,
 
@@ -50,6 +51,11 @@ AUDIT_LABELS = {
     "alerta_liberado": "deixou sem responsável o alerta",
     "alerta_status": "mudou o status do alerta",
     "alerta_nota": "escreveu uma nota no alerta",
+    "avisos_configurados": "configurou os avisos:",
+    "telegram_configurado": "configurou o Telegram:",
+    "telegram_removido": "desligou os avisos pelo Telegram",
+    "aviso_teste": "enviou um aviso de teste",
+    "organizacao_criada": "criou a organização",
 }
 
 
@@ -206,6 +212,27 @@ def leave(org_id: int):
     audit("membro_saiu", g.user["email"], org_id=org_id)
     db.commit()
     flash(f"Você saiu de {membership['name']}.")
+    return redirect(url_for("monitor.index"))
+
+
+@bp.route("/organizacoes/nova", methods=["POST"])
+@login_required
+def create_org():
+    """Uma organização por cliente (ou amigo): aplicações, alertas, equipe e avisos totalmente separados."""
+    name = request.form.get("name", "").strip()
+    if not 1 <= len(name) <= 80:
+        flash("Dê à organização um nome de 1 a 80 caracteres.", "error")
+        return redirect(url_for("auth.account"))
+    if sum(o["role"] == "admin" for o in g.orgs) >= MAX_OWN_ORGS:
+        flash(f"Você já administra {MAX_OWN_ORGS} organizações, o limite por conta.", "error")
+        return redirect(url_for("auth.account"))
+    db = get_db()
+    org_id = db.execute("INSERT INTO orgs (name) VALUES (?)", (name,)).lastrowid
+    db.execute("INSERT INTO memberships (org_id, user_id, role) VALUES (?, ?, 'admin')", (org_id, g.user["id"]))
+    audit("organizacao_criada", name, org_id=org_id)
+    db.commit()
+    session["org_id"] = org_id
+    flash(f"Organização {name} criada. Cadastre as aplicações e convide a equipe dela.")
     return redirect(url_for("monitor.index"))
 
 

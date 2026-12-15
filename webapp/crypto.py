@@ -1,9 +1,9 @@
 """
-Cifra dos segredos do 2FA guardados no banco.
+Cifra dos segredos guardados no banco: o do 2FA e o token do bot do Telegram.
 
 Usa Fernet (AES-128-CBC + HMAC-SHA256, da biblioteca cryptography) com uma chave
 derivada por HKDF da chave do servidor (LA_SECRET_KEY). Quem copiar só o banco
-não consegue gerar os códigos de 6 dígitos de ninguém.
+não consegue gerar os códigos de 6 dígitos de ninguém nem mandar mensagens pelo bot.
 
 Trocar a chave do servidor: coloque a antiga em LA_OLD_SECRET_KEYS (separadas por
 vírgula). Na inicialização, todos os segredos são recifrados com a chave nova;
@@ -52,6 +52,11 @@ def decrypt(value: str | None) -> str | None:
     return _fernet().decrypt(value[len(PREFIX):].encode()).decode()
 
 
+# Tabela, chave primária e colunas cifradas.
+ENCRYPTED = (("users", "id", ("totp_secret", "totp_pending")),
+             ("notify_settings", "org_id", ("telegram_token",)))
+
+
 def init_app(app: Flask) -> None:
     """Cifra segredos antigos em texto e recifra com a chave atual os que usam uma chave antiga."""
     from .db import get_db
@@ -59,19 +64,20 @@ def init_app(app: Flask) -> None:
     with app.app_context():
         db = get_db()
         fernet = _fernet()
-        rows = db.execute("SELECT id, totp_secret, totp_pending FROM users "
-                          "WHERE totp_secret IS NOT NULL OR totp_pending IS NOT NULL").fetchall()
-        for row in rows:
-            updated = {}
-            for column in ("totp_secret", "totp_pending"):
-                value = row[column]
-                if value is None:
-                    continue
-                if not value.startswith(PREFIX):
-                    updated[column] = encrypt(value)
-                elif len(server_keys()) > 1:
-                    updated[column] = PREFIX + fernet.rotate(value[len(PREFIX):].encode()).decode()
-            if updated:
-                assignments = ", ".join(f"{column} = ?" for column in updated)
-                db.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*updated.values(), row["id"]))
+        for table, key, columns in ENCRYPTED:
+            present = " OR ".join(f"{c} IS NOT NULL" for c in columns)
+            rows = db.execute(f"SELECT {key}, {', '.join(columns)} FROM {table} WHERE {present}").fetchall()
+            for row in rows:
+                updated = {}
+                for column in columns:
+                    value = row[column]
+                    if value is None:
+                        continue
+                    if not value.startswith(PREFIX):
+                        updated[column] = encrypt(value)
+                    elif len(server_keys()) > 1:
+                        updated[column] = PREFIX + fernet.rotate(value[len(PREFIX):].encode()).decode()
+                if updated:
+                    assignments = ", ".join(f"{column} = ?" for column in updated)
+                    db.execute(f"UPDATE {table} SET {assignments} WHERE {key} = ?", (*updated.values(), row[key]))
         db.commit()

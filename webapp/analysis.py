@@ -21,6 +21,7 @@ from pathlib import Path
 
 from flask import current_app
 
+from . import notify
 from .db import get_db
 
 # O analisador fica na raiz do projeto, um nível acima deste pacote.
@@ -171,12 +172,27 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
 
     Um alerta resolvido volta para "novo" se o ataque acontecer de novo depois
     da decisão. Um falso positivo continua fechado: só os números são atualizados.
+
+    Alerta novo ou reaberto, grave o bastante para a organização e vindo do agente,
+    fica com aviso pendente (notify.py manda por e-mail e Telegram).
     """
     db = get_db()
     existing = {(r["type"], r["ip"]): r for r in db.execute("SELECT * FROM alerts WHERE app_id = ?", (app["id"],))}
+    min_severity = notify.settings(app["org_id"])["min_severity"]
+    pending = False
 
     def line_id(n: int) -> int | None:
         return ids[n - 1] if 0 < n <= len(ids) else None
+
+    def reason_for(severity: str, last_id: int | None, reason: str) -> str | None:
+        nonlocal pending
+        if not last_id or not notify.worth_notifying(severity, min_severity):
+            return None
+        row = db.execute("SELECT source FROM log_lines WHERE id = ?", (last_id,)).fetchone()
+        if row is None or row["source"] != "agente":
+            return None
+        pending = True
+        return reason
 
     for f in data["findings"]:
         if f["severity"] in GROUPED_SEVERITIES:
@@ -191,10 +207,11 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
             if row is None:
                 cur = db.execute(
                     "INSERT INTO alerts (app_id, type, ip, severity, title, occurrences, first_time, last_time, "
-                    "last_line_id, evidence_ids, status_line_id, ip_count, ip_list) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "last_line_id, evidence_ids, status_line_id, ip_count, ip_list, notify_reason) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (app["id"], f["type"], ip, f["severity"], f["title"], info["count"], info["first_time"],
-                     info["last_time"], last_id, evidence, last_id, info["ip_count"], ip_list))
+                     info["last_time"], last_id, evidence, last_id, info["ip_count"], ip_list,
+                     reason_for(f["severity"], last_id, "novo")))
                 note = f"{info['count']} ocorrência(s) no log"
                 note += f", de {info['ip_count']} IPs." if ip == "*" else "."
                 db.execute("INSERT INTO alert_events (alert_id, kind, to_status, note) VALUES (?, 'criado', 'novo', ?)",
@@ -208,8 +225,12 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
                 (f["severity"], f["title"], info["count"], info["first_time"], info["last_time"], last_id,
                  evidence, info["ip_count"], ip_list, new_activity, row["id"]))
             if row["status"] == "resolvido" and last_id and last_id > (row["status_line_id"] or 0):
-                db.execute("UPDATE alerts SET status = 'novo', status_line_id = ? WHERE id = ?", (last_id, row["id"]))
+                db.execute("UPDATE alerts SET status = 'novo', status_line_id = ?, "
+                           "notify_reason = COALESCE(?, notify_reason) WHERE id = ?",
+                           (last_id, reason_for(f["severity"], last_id, "reaberto"), row["id"]))
                 db.execute("INSERT INTO alert_events (alert_id, kind, from_status, to_status, note) "
                            "VALUES (?, 'reaberto', 'resolvido', 'novo', ?)", (row["id"], REOPEN_NOTE))
     db.execute("UPDATE apps SET alerts_version = ? WHERE id = ?", (app["version"], app["id"]))
     db.commit()
+    if pending:
+        notify.wake()

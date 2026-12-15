@@ -10,7 +10,8 @@ Variáveis de ambiente (todas opcionais):
     LA_DATABASE       caminho do banco SQLite (padrão: instance/log_analyzer.db)
     LA_HTTPS=1        marque quando estiver atrás de HTTPS: cookie Secure + HSTS
     LA_BEHIND_PROXY=1 atrás de nginx/proxy: confia em X-Forwarded-For para o IP real
-    LA_ALLOW_SIGNUP=0 fecha o cadastro de novas contas
+    LA_ALLOW_SIGNUP=0 fecha o cadastro aberto: só entra quem recebeu convite
+    LA_FUSO           fuso dos horários nos avisos (padrão: America/Sao_Paulo)
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def create_app(config: dict | None = None) -> Flask:
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
-    from . import alerts, auth, db, mailer, monitor, security, team
+    from . import alerts, auth, db, mailer, monitor, notify, security, team
 
     mailer.init_app(app)
     app.jinja_env.globals["mail_available"] = mailer.available
@@ -77,10 +78,12 @@ def create_app(config: dict | None = None) -> Flask:
 
     crypto.init_app(app)                 # cifra segredos antigos do 2FA guardados em texto
     security.init_app(app)
+    notify.init_app(app)
     app.register_blueprint(auth.bp)
     app.register_blueprint(monitor.bp)
     app.register_blueprint(team.bp)
     app.register_blueprint(alerts.bp)
+    app.register_blueprint(notify.bp)
     app.jinja_env.filters["ago"] = monitor.time_ago
     app.jinja_env.filters["ago_epoch"] = monitor.epoch_ago
 

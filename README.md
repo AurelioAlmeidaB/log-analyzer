@@ -1,13 +1,14 @@
 # Log Analyzer
 
-**Detector de ataques em logs SSH e web, com painel, triagem de alertas para SOC e login seguro.**
+**Detector de ataques em logs SSH e web, com painel, triagem de alertas para SOC, avisos imediatos por e-mail e Telegram e login seguro.**
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![194 testes](https://img.shields.io/badge/testes-194-2ea44f)
+![230 testes](https://img.shields.io/badge/testes-230-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
+![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
 Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do nginx/Apache) e responde às perguntas que importam numa investigação:
 
@@ -15,6 +16,7 @@ Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do ngi
 2. **O que está sendo atacado?** Contas, páginas, arquivos.
 3. **Algum atacante conseguiu entrar?** É a pergunta mais importante.
 4. **Como corrigir?** Passos e configurações prontas para cada ataque encontrado.
+5. **Quem precisa saber agora?** Avisa a equipe por e-mail e Telegram em segundos, inclusive se o agente for desligado ou o log for apagado.
 
 **▶ Veja funcionando, sem instalar nada:** [painel de um servidor SSH](https://aurelioalmeidab.github.io/log-analyzer/dashboard.html) · [painel de um site com nginx](https://aurelioalmeidab.github.io/log-analyzer/dashboard_web.html)
 
@@ -31,7 +33,7 @@ Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do ngi
 - [Segurança](#segurança)
 - [Testes](#testes)
 - [Estrutura do projeto](#estrutura-do-projeto)
-- [Colocar em produção](#colocar-em-produção)
+- [Colocar em produção](#colocar-em-produção) (guia completo em [DEPLOY.md](DEPLOY.md))
 - [Limitações resolvidas](#limitações-resolvidas)
 - [Próximos passos](#próximos-passos)
 - [Aviso](#aviso)
@@ -44,8 +46,8 @@ Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do ngi
 |---|---|---|
 | **Para quê** | Analisar um arquivo de log agora | Monitorar vários servidores e sites o tempo todo, em equipe |
 | **Como** | `python log_analyzer.py arquivo.log` | Navegador, com login e 2FA |
-| **Resultado** | Relatório no terminal e painel HTML que abre offline | Painel por aplicação, fila de alertas, histórico |
-| **Instalação** | Nenhuma: só Python | Flask (`pip install -r requirements.txt`) |
+| **Resultado** | Relatório no terminal e painel HTML que abre offline | Painel por aplicação, fila de alertas, histórico, avisos por e-mail e Telegram |
+| **Instalação** | Nenhuma: só Python | Flask (`pip install -r requirements.txt`) ou Docker com HTTPS automático |
 
 ---
 
@@ -96,6 +98,9 @@ Abra http://127.0.0.1:5000, crie sua conta, ative o 2FA com o app autenticador d
 1. Crie uma aplicação (*Servidor Linux* ou *Site/API*).
 2. Envie o `sample_access.log` pela página, ou ligue o agente no servidor.
 3. Abra o painel e a fila de **Alertas**.
+4. Em **Avisos**, ligue o e-mail ou o Telegram.
+
+Para colocar no ar com HTTPS e monitorar servidores de outras pessoas, siga o **[DEPLOY.md](DEPLOY.md)** (Docker, uns 15 minutos).
 
 ---
 
@@ -329,6 +334,8 @@ sequenceDiagram
 
 Cada conta nasce com a sua organização, e as aplicações pertencem a ela. **Quem é de outra organização não vê nada, nem descobre que a aplicação existe** (a resposta é sempre 404).
 
+Para monitorar servidores de várias pessoas (amigos, clientes), crie **uma organização para cada uma** em **Conta → Criar organização**: aplicações, alertas, equipe e avisos ficam totalmente separados.
+
 | Ação | Administrador | Analista SOC |
 |---|:---:|:---:|
 | Ver aplicações, painéis e logs | ✓ | ✓ |
@@ -338,8 +345,11 @@ Cada conta nasce com a sua organização, e as aplicações pertencem a ela. **Q
 | Criar e excluir aplicações, ver e trocar chaves, apagar logs | ✓ | |
 | Convidar pessoas, mudar papéis, remover membros | ✓ | |
 | Ver o registro de atividade (quem fez o quê) | ✓ | |
+| Receber avisos por e-mail (cada pessoa escolhe) | ✓ | ✓ |
+| Configurar os avisos e o Telegram | ✓ | |
 
 - **Convites:** o administrador gera um link de uso único, válido por 7 dias e só para o e-mail convidado.
+- **Cadastro fechado:** com `LA_ALLOW_SIGNUP=0`, ninguém se cadastra sozinho; o convite é o único jeito de criar conta, e só com o e-mail convidado.
 - **Mudanças valem na hora:** mudar o papel ou remover alguém não espera a pessoa sair.
 - A organização **sempre tem pelo menos um administrador**.
 - O servidor confere o papel em cada ação. Esconder os botões na interface é só usabilidade, não a proteção.
@@ -361,7 +371,11 @@ O agente (`agent.py`) usa só a biblioteca padrão e:
 - continua de onde parou depois de reiniciar, sem duplicar nem perder linhas;
 - percebe rotação de log (logrotate);
 - tenta de novo, com espera crescente, se o servidor cair;
-- recusa redirecionamentos, para nunca entregar a chave a outro servidor.
+- recusa redirecionamentos, para nunca entregar a chave a outro servidor;
+- **dá sinal de vida a cada minuto**, mesmo sem linhas novas: se ele parar, a equipe é avisada;
+- **avisa quando o log é zerado ou apagado** no servidor, o jeito mais comum de esconder uma invasão.
+
+**Instalar como serviço (recomendado):** a página da aplicação gera os comandos prontos de um serviço systemd que volta sozinho depois de reiniciar, roda sem ser root (usuário dinâmico, só com leitura dos logs) e guarda a chave num arquivo que só o root lê.
 
 | Opção do agente | O que faz |
 |---|---|
@@ -401,6 +415,33 @@ stateDiagram-v2
 - **Filas por status**, com filtros de gravidade, aplicação e "só os meus", ordenadas da mais grave para a menos grave.
 - **No painel de ataques,** cada IP mostra o status da triagem e leva ao alerta.
 
+### Avisos imediatos
+
+Um alerta na fila não adianta se ninguém olha. A página **Avisos** manda para a equipe, por **e-mail** e **Telegram**:
+
+| Evento | Quando avisa |
+|---|---|
+| Ataque no que o agente envia | gravidade escolhida pela organização; o padrão é só **crítico** (invasão provável), para não virar barulho |
+| **Agente sem sinal** | depois de 30 min, configurável (10 min a 3 h); avisa também quando ele volta e quanto tempo ficou fora |
+| **Log zerado ou apagado** no servidor | sempre |
+
+```mermaid
+flowchart LR
+    A[agente] -->|linhas e sinal de vida| B[análise]
+    B --> C[alerta novo ou reaberto]
+    D[verificador a cada 30 s] -->|agente sem sinal| C
+    C --> E{grave o bastante?}
+    E -->|sim| F[resumo da organização<br/>no máximo a cada 5 min]
+    F --> G[e-mail para quem quer receber]
+    F --> H[Telegram da equipe]
+```
+
+- **Um resumo, não uma enxurrada:** um ataque de 50 IPs vira uma mensagem, com os mais graves primeiro, o primeiro passo de como corrigir e o link para cada alerta.
+- **Agente parado e log apagado viram alertas** na fila de triagem, como os outros. Marcar como falso positivo (ex.: logrotate com `copytruncate`) faz parar de avisar.
+- **Entrega conferida:** cada envio fica em *Entregas recentes*; se todos os canais falham, o aviso continua pendente e é tentado de novo, e a falha aparece em destaque.
+- **Arquivo enviado à mão não avisa:** quem enviou já está vendo o resultado.
+- **Telegram:** cada organização usa o próprio bot (@BotFather). O token fica cifrado no banco e não volta para a tela. A mensagem leva o nome da aplicação, o ataque e o IP, nunca linhas do log.
+
 ---
 
 ## Segurança
@@ -426,7 +467,11 @@ Uma ferramenta de segurança precisa ser segura. Proteções implementadas:
 | Redirecionamento aberto | `?next=` só aceita caminhos do próprio site, inclusive contra `/\site.com` |
 | ReDoS e linhas hostis | nenhuma regex tem repetição ambígua; uma linha hostil de 64 KB é analisada em milissegundos; `message repeated N times` tem teto de 10 mil |
 | Arquivo do banco | permissão `600`: outros usuários da máquina não leem |
-| Agente | não segue redirecionamentos (o `urllib` repassaria a chave ao novo endereço) |
+| Agente | não segue redirecionamentos (o `urllib` repassaria a chave ao novo endereço); como serviço, roda sem root e só lê os logs |
+| Token do Telegram | cifrado no banco como o segredo do 2FA (e recifrado na troca de chave); validado antes de entrar na URL, que é fixa: não dá para fazer o servidor acessar outro endereço (SSRF) |
+| Comandos de instalação | o endereço vem de `LA_PUBLIC_URL`, não do cabeçalho `Host`, e o nome da aplicação não entra no serviço: nada que outra pessoa digitou vira comando de root |
+| Integridade do monitoramento | agente parado e log zerado ou apagado viram alerta e aviso; as linhas já enviadas ficam fora do servidor monitorado |
+| Contêiner | sem root, sistema de arquivos só leitura, sem capacidades extras, `no-new-privileges`; só o Caddy (HTTPS) fica exposto |
 
 ### Revisão de segurança
 
@@ -470,16 +515,17 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 194 testes, a análise estática e cobertura de pelo menos 85% |
-| Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 230 testes, a análise estática e cobertura de pelo menos 85% |
+| Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
+| Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**194 testes:**
+**230 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
 | `test_log_analyzer.py` | 45 | regex, ordem do log, contador que zera, relatório, CLI, IPv6, virada de ano, tamanho do painel |
 | `test_web_log_analyzer.py` | 23 | assinaturas, 22 payloads disfarçados, falsos positivos, login de formulário e de API, ferramentas |
-| `test_agent.py` | 7 | linhas novas, linha incompleta, rotação, lotes, chave inválida, recusa de redirecionamento |
+| `test_agent.py` | 11 | linhas novas, linha incompleta, rotação, lotes, chave inválida, recusa de redirecionamento, sinal de vida, log zerado e apagado |
 | `test_totp.py` | 7 | vetores oficiais do RFC 6238, reuso de código, códigos de recuperação |
 | `test_webapp.py` | 25 | cadastro, 2FA, login, upload, API do agente, cabeçalhos de segurança |
 | `test_security.py` | 37 | isolamento entre organizações, papéis, convites, sessões, ReDoS, segredo cifrado, migração do banco |
@@ -487,6 +533,7 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_analysis_cache.py` | 5 | cache da análise, análise em segundo plano |
 | `test_email.py` | 13 | nova senha por e-mail, convite, avisos, SMTP com STARTTLS |
 | `test_qa_regressions.py` | 10 | um teste para cada defeito achado na rodada de QA |
+| `test_notify.py` | 32 | avisos por e-mail e Telegram (cliente contra um servidor falso), gravidade mínima, resumo e intervalo, nova tentativa, agente parado e de volta, log apagado, permissões, cadastro só por convite, uma organização por cliente |
 
 Alguns que contam a história do projeto:
 
@@ -496,6 +543,7 @@ Alguns que contam a história do projeto:
 - `test_analyst_cannot_change_apps`: o analista SOC recebe 403 e nada muda no banco.
 - `test_html_escapes_attacker_controlled_text`: um usuário chamado `</script><script>...` no log não executa código no painel.
 - `test_resolved_alert_reopens_when_attack_returns`: o ciclo de vida da triagem.
+- `test_agent_that_stops_raises_alert_and_notifies_when_back`: quem invade e desliga o agente não passa despercebido.
 
 ### Qualidade (QA)
 
@@ -503,12 +551,15 @@ Além dos testes, o projeto passou por uma rodada de QA:
 
 | Verificação | Resultado |
 |---|---|
-| Cobertura dos testes (`coverage`, com ramos) | 88% |
+| Cobertura dos testes (`coverage`, com ramos) | 89% |
 | Análise estática (`ruff`) | nenhum erro |
 | Segurança do código (`bandit`) | nenhum achado de gravidade alta; os avisos de SQL foram conferidos um a um (valores sempre como parâmetros) |
 | Dependências (`pip-audit`) | nenhuma vulnerabilidade conhecida |
 | Teste de carga | 8 agentes enviando ao mesmo tempo: ~160 mil linhas/s, zero erros; análise em segundo plano em dia em ~13 s |
 | Painel com 200 mil linhas | 0,2 s para abrir (com cache), contra ~1,9 s antes |
+| Avisos de ponta a ponta | servidor e agente reais: invasão, log zerado e agente de volta avisados em ~2 s; agente parado, no limite configurado |
+| Produção de ponta a ponta | Docker + Caddy com HTTPS: conta com 2FA, agente por HTTPS e aviso entregue; `X-Forwarded-For` falso ignorado; backup, restauração e backup corrompido (recusado, site volta sozinho) testados |
+| Serviço do agente | o systemd gerado passa no `systemd-analyze verify` |
 | Testes exploratórios | 10 defeitos achados e corrigidos: 9 com teste automático em `test_qa_regressions.py` e 1 de interface conferido no navegador; mais um teste instável (dependia da virada dos 30 s do 2FA) corrigido |
 
 ### Logs de exemplo
@@ -546,7 +597,7 @@ Todos usam IPs reservados para documentação (RFC 5737), que não pertencem a n
 ## Estrutura do projeto
 
 ```
-.github/workflows/        integração contínua: testes, análise estática e segurança
+.github/workflows/        integração contínua: testes, análise estática, segurança e imagem Docker
 log_analyzer.py           CLI e regras do SSH: parse_line → eventos → contagens → detecções → relatório
 web_log_analyzer.py       regras do nginx/Apache: assinaturas, login, ferramenta pelo user-agent
 remediation.py            como corrigir cada tipo de ataque
@@ -559,16 +610,23 @@ webapp/
   team.py                 organizações, convites, papéis, registro de atividade
   monitor.py              aplicações, upload, API do agente, painel e relatório
   alerts.py               triagem: fila, status, responsável, notas e histórico
+  notify.py               avisos por e-mail e Telegram, agente parado, log apagado
+  telegram.py             envio pelo bot do Telegram (só biblioteca padrão)
   analysis.py             análise das linhas guardadas e sincronização dos alertas
   security.py             CSRF, CSP, limites de tentativa, sessões, permissões
   mailer.py               e-mail por SMTP: nova senha, convite, avisos
-  crypto.py               cifra do segredo do 2FA no banco
+  crypto.py               cifra dos segredos no banco (2FA, token do Telegram)
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    194 testes (unittest)
+tests/                    230 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
+Dockerfile                imagem de produção: gunicorn, sem root
+docker-compose.yml        o site atrás do Caddy, com HTTPS automático
+deploy/                   Caddyfile, backup.sh e restaurar.sh
+.env.example              modelo da configuração de produção
+DEPLOY.md                 guia para colocar no ar
 ```
 
 **Decisões de projeto:**
@@ -581,29 +639,46 @@ sample_access.log         log nginx de exemplo
 
 ## Colocar em produção
 
-`flask run` é só para desenvolvimento. Em produção, use HTTPS e um servidor WSGI:
+`flask run` é só para desenvolvimento. Para produção há uma imagem Docker pronta, com o **Caddy** na frente cuidando do HTTPS (certificado do Let's Encrypt, renovado sozinho):
 
 ```bash
-.venv/bin/pip install gunicorn
-export LA_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-LA_HTTPS=1 LA_BEHIND_PROXY=1 .venv/bin/gunicorn -w 2 -b 127.0.0.1:8000 "webapp:create_app()"
+cp .env.example .env && chmod 600 .env    # domínio, LA_SECRET_KEY e e-mail
+docker compose up -d --build
 ```
 
-Coloque o nginx na frente, com certificado do Let's Encrypt.
+O **[DEPLOY.md](DEPLOY.md)** tem o passo a passo:
+
+- onde hospedar (VPS, PaaS ou o próprio computador);
+- domínio e firewall;
+- cadastro fechado, uma organização por cliente e o agente como serviço;
+- avisos por e-mail e Telegram;
+- backup diário (`deploy/backup.sh`) e restauração (`deploy/restaurar.sh`), testados.
+
+O que a configuração de produção já faz:
+
+| Camada | O que foi feito |
+|---|---|
+| HTTPS | Caddy com certificado automático; HTTP vira HTTPS; HSTS |
+| Contêiner do site | gunicorn sem root, sistema de arquivos só leitura, sem capacidades extras, `no-new-privileges`, verificação de saúde em `/saude` |
+| Rede | só o Caddy publica portas; o site não fica exposto direto |
+| IP real | o site confia no `X-Forwarded-For` do Caddy, e o Caddy descarta o que o cliente manda nesse cabeçalho |
+| Configuração obrigatória | sem `LA_DOMINIO` ou `LA_SECRET_KEY` no `.env`, o `docker compose` nem sobe |
 
 | Variável | Para quê |
 |---|---|
-| `LA_SECRET_KEY` | chave das sessões, dos códigos de recuperação e da cifra do 2FA; sem ela, uma é gerada em `instance/secret_key`. **Guarde-a**: sem ela ninguém entra |
+| `LA_SECRET_KEY` | chave das sessões, dos códigos de recuperação e da cifra do 2FA e do token do Telegram; sem ela, uma é gerada em `instance/secret_key`. **Guarde-a**: sem ela ninguém entra |
 | `LA_OLD_SECRET_KEYS` | chaves antigas, separadas por vírgula, para trocar a `LA_SECRET_KEY` sem derrubar ninguém: na inicialização tudo é recifrado com a nova |
-| `LA_PUBLIC_URL` | endereço público (ex.: `https://logs.exemplo.com`), usado nos links dos e-mails. **Obrigatório com SMTP** |
+| `LA_PUBLIC_URL` | endereço público (ex.: `https://logs.exemplo.com`), usado nos links dos e-mails e avisos e nos comandos de instalação do agente. **Obrigatório com SMTP** |
 | `LA_SMTP_HOST`, `LA_SMTP_PORT`, `LA_SMTP_USER`, `LA_SMTP_PASSWORD`, `LA_SMTP_FROM` | envio de e-mail (587 com STARTTLS ou 465 com TLS) |
 | `LA_MAIL_CONSOLE=1` | em desenvolvimento, mostra os e-mails no terminal em vez de enviar |
 | `LA_DATABASE` | caminho do banco (padrão: `instance/log_analyzer.db`) |
 | `LA_HTTPS=1` | cookie `Secure` e HSTS |
-| `LA_BEHIND_PROXY=1` | confia no `X-Forwarded-For` do nginx para saber o IP real (necessário para o limite de tentativas) |
-| `LA_ALLOW_SIGNUP=0` | fecha o cadastro de novas contas; daí em diante, entra-se por convite |
+| `LA_BEHIND_PROXY=1` | confia no `X-Forwarded-For` do proxy (Caddy, nginx) para saber o IP real (necessário para o limite de tentativas) |
+| `LA_ALLOW_SIGNUP=0` | fecha o cadastro aberto: só quem recebe convite cria conta, e só com o e-mail convidado |
+| `LA_FUSO` | fuso dos horários nos avisos (padrão: `America/Sao_Paulo`) |
+| `LA_DOMINIO` | só no Docker: o domínio do site; o Caddy tira o certificado e o `LA_PUBLIC_URL` é montado a partir dele |
 
-O GitHub Pages só hospeda os painéis estáticos. A aplicação web precisa de um servidor: uma VPS, Render, Railway, Fly.io etc.
+O GitHub Pages só hospeda os painéis estáticos. A aplicação web precisa de um servidor; o [DEPLOY.md](DEPLOY.md) compara as opções.
 
 ---
 
@@ -615,6 +690,10 @@ O GitHub Pages só hospeda os painéis estáticos. A aplicação web precisa de 
 | O syslog clássico não tem ano: a virada de 31/12 para 01/01 gerava intervalos negativos | o ano é deduzido pela ordem do próprio log |
 | A análise era refeita a cada abertura do painel | cache por versão dos logs e análise em segundo plano quando o agente envia linhas: de ~1,9 s para 0,2 s com 200 mil linhas |
 | Não havia e-mail | SMTP para nova senha, convites e avisos de troca de senha |
+| Um ataque à noite só era visto quando alguém abria a fila | avisos imediatos por e-mail e Telegram, em um resumo a cada 5 min no máximo |
+| Um invasor podia desligar o agente ou apagar o log sem ninguém notar | sinal de vida do agente, detecção de log zerado ou apagado, e alertas de integridade com aviso |
+| Cadastro aberto para qualquer pessoa na internet | cadastro só por convite (`LA_ALLOW_SIGNUP=0`) e uma organização por cliente |
+| Produção exigia montar nginx, certificado e serviço à mão | Docker com Caddy (HTTPS automático), backup e restauração testados |
 | O segredo do 2FA ficava em texto no banco | cifrado com Fernet e chave derivada da chave do servidor, com troca de chave sem derrubar ninguém |
 | Varreduras enchiam a fila com um alerta por IP | as de gravidade baixa viram um alerta só por aplicação, com a lista de IPs |
 | Capacidade do SQLite desconhecida | medida: ~160 mil linhas/s com 8 agentes ao mesmo tempo, sem erros (modo WAL com `synchronous=NORMAL`) |
@@ -629,12 +708,13 @@ O que continua valendo saber:
 
 ## Próximos passos
 
-- [ ] Notificação por e-mail ou Telegram quando surgir um alerta crítico
 - [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas
 - [ ] Falhas em janela de tempo: 5 falhas em 1 minuto pesam mais que 5 em um dia
 - [ ] Testes de interface no navegador (Playwright) na integração contínua
 - [ ] Passkeys (WebAuthn) como alternativa ao código de 6 dígitos
 - [ ] Mandar só o resumo agregado (nunca o log cru) para um LLM explicar o incidente em português
+- [ ] Pacote de evidências do incidente com hash das linhas (cadeia de custódia)
+- [ ] Retenção configurável por organização e exportação dos dados (LGPD)
 
 ---
 

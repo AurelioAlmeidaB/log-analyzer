@@ -1,0 +1,56 @@
+# Log Analyzer em produção: o site (gunicorn) atrás do Caddy, que cuida do HTTPS
+# com certificado gratuito do Let's Encrypt, renovado sozinho.
+#
+#   cp .env.example .env && chmod 600 .env    # e preencha
+#   docker compose up -d --build
+#
+# Passo a passo completo em DEPLOY.md.
+services:
+  app:
+    build: .
+    image: log-analyzer
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LA_SECRET_KEY: ${LA_SECRET_KEY:?defina LA_SECRET_KEY no .env}
+      LA_PUBLIC_URL: https://${LA_DOMINIO:?defina LA_DOMINIO no .env}
+      LA_DATABASE: /data/log_analyzer.db
+      LA_HTTPS: "1"
+      LA_BEHIND_PROXY: "1"
+    volumes:
+      - dados:/data
+    # O contêiner não grava fora do volume e não ganha privilégios.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["8000"]          # só o Caddy alcança; nada fica exposto direto na internet
+    logging:
+      options: {max-size: "10m", max-file: "5"}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      LA_DOMINIO: ${LA_DOMINIO}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_dados:/data        # certificados
+      - caddy_config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options: {max-size: "10m", max-file: "5"}
+
+volumes:
+  dados:          # o banco: faça backup (DEPLOY.md)
+  caddy_dados:
+  caddy_config:
