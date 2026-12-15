@@ -5,7 +5,8 @@
 ![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-194-2ea44f)
+[![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
+![194 testes](https://img.shields.io/badge/testes-194-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 
 Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do nginx/Apache) e responde às perguntas que importam numa investigação:
@@ -455,6 +456,23 @@ python3 -m unittest -v                 # analisador, agente e 2FA: sem dependên
 .venv/bin/python -m unittest -v        # tudo, inclusive a aplicação web
 ```
 
+As ferramentas de qualidade ficam em `requirements-dev.txt`:
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m coverage run --branch --source=. --omit="tests/*" -m unittest && .venv/bin/python -m coverage report
+.venv/bin/ruff check --select F,E9,PLE .
+.venv/bin/bandit -r . -x ./tests,./.venv -lll
+```
+
+**Integração contínua:** a cada envio e a cada pull request, o [GitHub Actions](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml) roda:
+
+| Verificação | O que garante |
+|---|---|
+| Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
+| Testes completos no Python 3.9, 3.12 e 3.13 | os 194 testes, a análise estática e cobertura de pelo menos 85% |
+| Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas |
+
 **194 testes:**
 
 | Arquivo | Testes | O que cobre |
@@ -528,6 +546,7 @@ Todos usam IPs reservados para documentação (RFC 5737), que não pertencem a n
 ## Estrutura do projeto
 
 ```
+.github/workflows/        integração contínua: testes, análise estática e segurança
 log_analyzer.py           CLI e regras do SSH: parse_line → eventos → contagens → detecções → relatório
 web_log_analyzer.py       regras do nginx/Apache: assinaturas, login, ferramenta pelo user-agent
 remediation.py            como corrigir cada tipo de ataque
@@ -613,7 +632,7 @@ O que continua valendo saber:
 - [ ] Notificação por e-mail ou Telegram quando surgir um alerta crítico
 - [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas
 - [ ] Falhas em janela de tempo: 5 falhas em 1 minuto pesam mais que 5 em um dia
-- [ ] Testes de interface no navegador (Playwright) e GitHub Actions rodando tudo a cada envio
+- [ ] Testes de interface no navegador (Playwright) na integração contínua
 - [ ] Passkeys (WebAuthn) como alternativa ao código de 6 dígitos
 - [ ] Mandar só o resumo agregado (nunca o log cru) para um LLM explicar o incidente em português
 

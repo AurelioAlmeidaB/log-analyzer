@@ -1,0 +1,86 @@
+# Roda a cada envio e a cada pull request:
+#   1. o analisador sem nenhuma dependência instalada (a promessa do README)
+#   2. todos os testes, com análise estática e piso de cobertura, em 3 versões do Python
+#   3. segurança: bandit no código e pip-audit nas bibliotecas
+name: Testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analisador:
+    name: Analisador sem dependências
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Testes só com a biblioteca padrão
+        run: python -m unittest -v
+      - name: Linha de comando nos logs de exemplo
+        run: |
+          python log_analyzer.py sample_auth.log --html /tmp/painel.html
+          python log_analyzer.py sample_access.log
+          python log_analyzer.py sample_auth.log --json > /tmp/analise.json
+          python -c "import json; d = json.load(open('/tmp/analise.json')); assert d['totals']['events'] == 23, d['totals']"
+
+  testes:
+    name: Testes completos (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Dependências
+        run: python -m pip install -r requirements-dev.txt
+      - name: Análise estática (ruff)
+        run: ruff check --select F,E9,PLE --output-format=github .
+      - name: Testes com cobertura
+        run: |
+          python -m coverage run --branch --source=. --omit="tests/*" -m unittest -v
+          python -m coverage report --fail-under=85
+      - name: Resumo da cobertura
+        if: always() && matrix.python == '3.12'
+        run: |
+          echo '### Cobertura dos testes' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python -m coverage report >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  seguranca:
+    name: Segurança (bandit e pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Dependências
+        run: python -m pip install -r requirements-dev.txt
+      - name: Falhas de segurança no código (bandit, gravidade alta)
+        run: bandit -r . -x ./tests -lll
+      - name: Vulnerabilidades conhecidas nas bibliotecas (pip-audit)
+        run: pip-audit -r requirements.txt
