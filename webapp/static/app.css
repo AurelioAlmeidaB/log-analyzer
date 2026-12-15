@@ -233,3 +233,4 @@ textarea { width: 100%; font: inherit; color: var(--ink); background: var(--page
 .alert-list a { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: var(--ink); flex-wrap: wrap; }
 .alert-list a:hover { background: var(--surface-2); }
 .alert-title { flex: 1; min-width: 0; }
+.pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; font-size: 14px; }

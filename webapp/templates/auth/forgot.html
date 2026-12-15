@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Esqueci minha senha{% endblock %}
+{% block body %}
+<main class="auth" id="conteudo">
+  <div class="card">
+    <h1>Esqueci minha senha</h1>
+    {% if sent %}
+      <div class="alert field" role="status">Se existir uma conta com esse e-mail, enviamos um link para criar uma senha nova. Ele vale por 1 hora.</div>
+      <p class="sub">Não chegou? Confira a caixa de spam. Você pode pedir de novo daqui a pouco.</p>
+    {% else %}
+      <p class="sub">Digite o e-mail da sua conta. Enviamos um link para criar uma senha nova; o login continua pedindo o código do app autenticador.</p>
+      {% if error %}<div class="alert error field" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="{{ url_for('auth.forgot_password') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="email">E-mail</label>
+          <input id="email" name="email" type="email" autocomplete="username" required maxlength="254" value="{{ email }}" autofocus>
+        </div>
+        <button class="btn primary block" type="submit">Enviar link</button>
+      </form>
+    {% endif %}
+  </div>
+  <p class="foot"><a href="{{ url_for('auth.login') }}">Voltar para entrar</a></p>
+</main>
+{% endblock %}

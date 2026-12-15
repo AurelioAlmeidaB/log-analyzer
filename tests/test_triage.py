@@ -1,5 +1,6 @@
 """Testes da triagem de alertas (fila do analista SOC). Precisam do Flask."""
 
+import json
 import unittest
 
 try:
@@ -44,9 +45,18 @@ class TestAlertCreation(TriageTestCase):
             ("ssh_compromise", "203.0.113.5"),
             ("ssh_bruteforce", "203.0.113.5"), ("ssh_bruteforce", "198.51.100.7"),
             ("ssh_spraying", "203.0.113.5"), ("ssh_spraying", "198.51.100.7"),
-            ("ssh_scan", "198.51.100.7"), ("ssh_scan", "203.0.113.88"),
+            ("ssh_scan", "*"),                           # varreduras: um alerta só, com os IPs
         })
         self.assertTrue(all(a["status"] == "novo" for a in self.alerts().values()))
+
+    def test_scans_are_grouped_in_one_alert(self):
+        scan = self.alerts()[("ssh_scan", "*")]
+        self.assertEqual(scan["ip_count"], 2)
+        self.assertEqual(scan["occurrences"], 3)
+        self.assertEqual(set(json.loads(scan["ip_list"])), {"198.51.100.7", "203.0.113.88"})
+        html = self.analyst.get(f"/alertas/{scan['id']}").get_data(as_text=True)
+        self.assertIn("vários IPs (2)", html)
+        self.assertIn("203.0.113.88", html)
 
     def test_legit_user_has_no_alert(self):
         self.assertNotIn("192.0.2.10", {ip for _, ip in self.alerts()})
@@ -63,12 +73,12 @@ class TestAlertCreation(TriageTestCase):
         self.assertLess(html.index("Login aceito depois de brute force"), html.index("Varredura da porta SSH"))
 
     def test_nav_shows_new_alert_count(self):
-        self.assertIn('<span class="count" title="7 alertas novos">7</span>', self.analyst.get("/").get_data(as_text=True))
+        self.assertIn('<span class="count" title="6 alertas novos">6</span>', self.analyst.get("/").get_data(as_text=True))
 
     def test_sending_more_lines_does_not_duplicate(self):
         self.upload(self.admin)
         self.analyst.get("/alertas")
-        self.assertEqual(len(self.alerts()), 7)
+        self.assertEqual(len(self.alerts()), 6)
 
     def test_dashboard_links_to_alerts(self):
         html = self.analyst.get(f"/apps/{self.app_id}/painel").get_data(as_text=True)
@@ -105,7 +115,7 @@ class TestTriageFlow(TriageTestCase):
         self.assertIn("carol@exemplo.com", audit)
 
     def test_queue_filters(self):
-        closed = self.alert_id("ssh_scan", "203.0.113.88")
+        closed = self.alert_id("ssh_scan", "*")
         self.triage(closed, action="atualizar", status="falso_positivo", note="Scanner da nossa auditoria.")
         mine = self.alert_id()
         self.triage(mine, action="assumir")

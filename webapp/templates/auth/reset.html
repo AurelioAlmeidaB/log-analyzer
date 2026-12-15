@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Senha nova{% endblock %}
+{% block body %}
+<main class="auth" id="conteudo">
+  <div class="card">
+    {% if invalid %}
+      <h1>Link inválido</h1>
+      <p class="sub field">Este link já foi usado ou passou de 1 hora. Peça outro.</p>
+      <a class="btn primary block" href="{{ url_for('auth.forgot_password') }}">Pedir um link novo</a>
+    {% else %}
+      <h1>Criar senha nova</h1>
+      <p class="sub">Para {{ email }}. Todas as sessões abertas serão encerradas.</p>
+      {% if error %}<div class="alert error field" role="alert">{{ error }}</div>{% endif %}
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="text" name="username" value="{{ email }}" autocomplete="username" hidden>
+        <div class="field">
+          <label for="password">Senha nova</label>
+          <div class="password">
+            <input id="password" name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="128" autofocus aria-describedby="password-hint">
+            <button type="button" class="btn small" data-toggle-password="password" aria-pressed="false">Mostrar</button>
+          </div>
+          <p class="hint" id="password-hint">Pelo menos 10 caracteres. Uma frase com espaços é fácil de lembrar e forte.</p>
+        </div>
+        <div class="field">
+          <label for="confirm">Repita a senha</label>
+          <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128">
+        </div>
+        <button class="btn primary block" type="submit">Salvar senha nova</button>
+      </form>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 instance/
 *.db
+.coverage
+htmlcov/
+.ruff_cache/

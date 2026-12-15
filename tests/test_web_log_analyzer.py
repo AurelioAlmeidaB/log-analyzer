@@ -63,6 +63,61 @@ class TestSignatures(unittest.TestCase):
             self.assertIsNone(kind(path), path)
 
 
+class TestEvasion(unittest.TestCase):
+    """Disfarces comuns de payload: a detecção olha o texto como o servidor vai interpretá-lo."""
+
+    CASES = {
+        "sqli": [
+            "/p.php?id=1%20UNION/**/SELECT%201,2",                  # comentário no lugar do espaço
+            "/p.php?id=1%20/*!50000UNION*/%20/*!50000SELECT*/%201",  # comentário executável do MySQL
+            "/p.php?id=1%252527%2520OR%25201=1",                    # três camadas de codificação
+            "/p.php?id=1'%20AnD%20sLeEp(5)--",                      # maiúsculas misturadas
+            "/p.php?id=1%20and%20extractvalue(1,concat(0x7e,version()))",
+            "/p.php?id=1;SELECT%20pg_sleep(5)",
+            "/p.php?id=-1%20order%20by%203--",
+        ],
+        "xss": [
+            "/busca?q=%26%23x3C%3Bscript%26%23x3E%3B",                # entidades HTML
+            "/busca?q=%5Cu003cscript%5Cu003ealert(1)",               # \u003c
+            "/busca?q=%3Cimg%20src=x%20onerror=alert(1)%3E",
+            "/busca?q=%3Cdetails%20open%20ontoggle=prompt(1)%3E",
+            "/busca?q=%3Ciframe%20srcdoc=x%3E",
+        ],
+        "traversal": [
+            "/f?file=..%c0%af..%c0%afetc%c0%afpasswd",               # UTF-8 malformado
+            "/f?file=....//....//etc/passwd",
+            "/f?file=/etc/passwd%00.png",                            # byte nulo
+            "/f?page=php://filter/convert.base64-encode/resource=index",
+            "/f?file=..%5c..%5cwindows%5cwin.ini",
+        ],
+        "rce": [
+            "/ping?host=1.1.1.1%0Aid",                               # quebra de linha
+            "/ping?host=x%20%26%26%20whoami",
+            "/p?name={{7*7}}",                                       # SSTI
+            "/p?x=${${lower:j}ndi:ldap://x/a}",                      # Log4Shell ofuscado
+            "/p?cmd=system(%27id%27)",
+        ],
+    }
+
+    def test_disguised_payloads_are_detected(self):
+        for expected, paths in self.CASES.items():
+            for path in paths:
+                self.assertEqual(kind(path), expected, path)
+
+    def test_payload_in_user_agent(self):
+        self.assertEqual(kind("/", ua="' OR 1=1--"), "sqli")
+        self.assertEqual(kind("/", ua="<script>alert(1)</script>"), "xss")
+
+    def test_more_normal_requests_stay_clean(self):
+        for path in ["/api/users?id=5&sort=name", "/a;jsessionid=ABC123", "/img/logo.svg", "/catalog/cat-food",
+                     "/order-by-date", "/confirm-email?token=abc", "/search?q=select+a+union+rep",
+                     "/blog/2026/11/como-usar-o-curl", "/docs/system-requirements", "/p?id=1&cat=2&id=3",
+                     "/download/manual.pdf", "/eventos?data=2026-11-27&hora=10:00"]:
+            self.assertIsNone(kind(path), path)
+        normal_ua = "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0"
+        self.assertIsNone(kind("/", ua=normal_ua))
+
+
 class TestLogin(unittest.TestCase):
     def events(self, statuses, path="/wp-login.php"):
         lines = [line(path, status=s, method="POST", ip="203.0.113.50") for s in statuses]

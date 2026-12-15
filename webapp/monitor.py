@@ -15,15 +15,16 @@ import json
 import secrets
 from datetime import datetime, timezone
 
-from flask import (Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, send_file,
-                   url_for)
+from flask import (Blueprint, Response, abort, flash, g, get_flashed_messages, jsonify, redirect, render_template,
+                   request, send_file, url_for)
 
 from . import analysis
 from .analysis import PROJECT_ROOT
 from .db import get_db
 from .security import audit, csp_nonce, login_required, require, switch_org
 
-from dashboard import render_html  # noqa: E402  (a raiz do projeto entra no sys.path em analysis)
+from dashboard import KIND_NAMES, render_html  # noqa: E402  (a raiz do projeto entra no sys.path em analysis)
+from log_analyzer import detect_kind  # noqa: E402
 
 bp = Blueprint("monitor", __name__)
 
@@ -178,7 +179,12 @@ def detail(app_id: int):
 @login_required
 def dashboard(app_id: int):
     app = _get_app(app_id)
-    data = analysis.analyze_app(app)
+    data, fresh = analysis.get_analysis(app, allow_stale=True)
+    if not fresh:
+        data["notice"] = analysis.STALE_NOTICE
+    # O painel é uma página à parte: as mensagens do upload precisam ir junto, senão
+    # só apareceriam depois, em outra página.
+    data["messages"] = [{"category": c, "text": m} for c, m in get_flashed_messages(with_categories=True)]
     # Status de triagem de cada (ataque, IP), para o painel mostrar e levar ao alerta.
     data["triage"] = {
         f"{r['type']}|{r['ip']}": {"status": r["status"], "label": STATUS_LABELS[r["status"]],
@@ -195,7 +201,7 @@ def dashboard(app_id: int):
 @login_required
 def report(app_id: int):
     app = _get_app(app_id, "export")
-    data = analysis.analyze_app(app)
+    data, _ = analysis.get_analysis(app)
     data.pop("lines", None)                  # o relatório leva a análise, não o log cru
     filename = f"relatorio-{app['id']}-{datetime.now():%Y%m%d-%H%M}.json"
     return Response(json.dumps(data, ensure_ascii=False, indent=2), mimetype="application/json",
@@ -228,6 +234,14 @@ def upload(app_id: int):
         flash(f"{count} linhas novas guardadas; {skipped} já estavam aqui e foram ignoradas.")
     audit("logs_enviados", f"{app['name']} ({count} linhas)")
     get_db().commit()
+    data = analysis.refresh(_get_app(app_id, "upload"))     # quem enviou está esperando: analisa já
+    uploaded_kind = detect_kind(lines)
+    if uploaded_kind != app["kind"]:
+        flash(f"Esse arquivo parece ser um log {KIND_NAMES[uploaded_kind]}, mas esta aplicação é de "
+              f"{KIND_NAMES[app['kind']]}. As linhas foram guardadas, mas quase nada nelas vai ser reconhecido: "
+              "crie uma aplicação do tipo certo para esse log.", "warn")
+    elif data.get("format_warning"):
+        flash(data["format_warning"], "warn")
     return redirect(url_for("monitor.dashboard", app_id=app_id))
 
 
@@ -290,4 +304,7 @@ def ingest():
     lines = request.get_data(cache=False).decode("utf-8", errors="replace").splitlines()
     if len(lines) > MAX_INGEST_LINES:
         return jsonify(erro=f"no máximo {MAX_INGEST_LINES} linhas por envio"), 413
-    return jsonify(recebidas=_store_lines(app["id"], lines, "agente"))
+    received = _store_lines(app["id"], lines, "agente")
+    if received:
+        analysis.schedule(app["id"])          # analisa em segundo plano; o agente não espera
+    return jsonify(recebidas=received)

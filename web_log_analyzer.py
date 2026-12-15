@@ -12,6 +12,7 @@ Python puro. Use apenas em logs seus ou de laboratório.
 
 from __future__ import annotations
 
+import html
 import re
 from collections import Counter, defaultdict
 from typing import Iterable
@@ -24,26 +25,46 @@ ACCESS_RE = re.compile(
     r'(?: "(?P<referer>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)")?'
 )
 
-# Assinaturas de ataque, da mais grave para a menos grave. Testadas no caminho
-# decodificado (%27 -> '), e a de RCE também no user-agent (Log4Shell, Shellshock).
+# Assinaturas de ataque, da mais grave para a menos grave. Testadas no texto já
+# normalizado (ver normalize): sem codificação de URL, entidades HTML, \uXXXX nem
+# comentários SQL no meio das palavras. A de RCE, SQLi e XSS também no user-agent.
 # O texto vem do atacante: nenhuma regex pode ter repetição ambígua (ReDoS).
 # Ex.: "/\*.*?\*/" dentro de (...)+ levava mais de 10 s em "union/**/ /**/ ..." de 8 KB.
+_CMD = r"(?:cat|id|whoami|uname|wget|curl|nc|ncat|bash|sh|ping|nslookup|python3?|perl|php)"
 ATTACK_PATTERNS = [
     ("rce", re.compile(
-        r"\$\{jndi:|\(\)\s*\{\s*:;\s*\};|[;|`]\s*(?:cat|id|whoami|uname|wget|curl|nc|bash|sh)\b"
-        r"|\$\((?:id|whoami|curl|wget|cat)\b|/bin/(?:ba)?sh\b|cmd\.exe|powershell", re.I)),
+        r"\$\{jndi:|\$\{\$\{|\$\{(?:lower|upper|env|sys|::-)|\(\)\s*\{\s*:;\s*\};"     # Log4Shell (até ofuscado), Shellshock
+        r"|(?:[;|`\n]|&&|\|\|)\s*" + _CMD + r"\b(?!\s*=)"                                # ;cat, |id, &&whoami
+        r"|\$\(\s*" + _CMD + r"\b|/bin/(?:ba|z|da)?sh\b|cmd(?:\.exe)?\s*/c\b|powershell"
+        r"|\b(?:system|exec|passthru|shell_exec|popen|proc_open|eval|assert)\s*\(|base64_decode\s*\("
+        r"|<\?php|\{\{\s*\d+\s*\*\s*\d+\s*\}\}|\$\{\s*\d+\s*\*\s*\d+\s*\}",            # PHP e SSTI {{7*7}}
+        re.I)),
     ("sqli", re.compile(
-        r"union(?:\s|/\*[^*]*\*/)+(?:all\s+)?select|'\s*or\s+'?\d+'?\s*=\s*'?\d|\bor\s+1\s*=\s*1"
-        r"|sleep\(\s*\d+\s*\)|benchmark\(|information_schema|waitfor\s+delay|;\s*drop\s+table|'\s*--"
-        r"|\band\s+\d+\s*=\s*\d+|=\d+'(?:&|$)", re.I)),
-    ("traversal", re.compile(r"\.\./|\.\.\\|/etc/passwd|/etc/shadow|win\.ini|/proc/self/", re.I)),
+        r"union\s+(?:all\s+|distinct\s+)?select|'\s*(?:or|and|\|\|)\s+'?\w+'?\s*(?:=|like)\s*'?\w"
+        r"|\b(?:or|and)\s+\d+\s*=\s*\d+|\b(?:or|and)\s+'[^']{0,20}'\s*=\s*'"
+        r"|sleep\s*\(\s*\d+|pg_sleep\s*\(|benchmark\s*\(|waitfor\s+delay|information_schema"
+        r"|sys\.(?:tables|objects|columns)|@@version|\b(?:extractvalue|updatexml|load_file)\s*\("
+        r"|into\s+(?:out|dump)file|;\s*(?:drop|delete|insert|shutdown)\s|'\s*(?:--|#|;)|=\d+'(?:&|$)"
+        r"|\border\s+by\s+\d+\s*(?:--|#)|\bchar\s*\(\s*\d+\s*(?:,\s*\d+\s*){2,}\)",
+        re.I)),
+    ("traversal", re.compile(
+        r"\.\.[/\;]|/etc/(?:passwd|shadow|hosts|group)\b|win\.ini|boot\.ini|/proc/self/"
+        r"|c:[\\/]windows|\bfile://|php://(?:filter|input)|expect://",
+        re.I)),
     ("xss", re.compile(
-        r"<script|javascript:|onerror\s*=|onload\s*=|<svg|<img[^>]+src|alert\(|document\.cookie", re.I)),
+        r"<\s*(?:script|iframe|svg|math|object|embed|details|base)\b|<\s*(?:img|body|video|audio|input)\b[^>]{0,200}\bon\w+\s*="
+        r"|javascript\s*:|vbscript\s*:|\bon(?:error|load|mouseover|focus|toggle|begin|animationstart)\s*="
+        r"|srcdoc\s*=|\b(?:alert|prompt|confirm)\s*\(|document\.(?:cookie|domain|location)|String\.fromCharCode",
+        re.I)),
 ]
+# Traversal com UTF-8 malformado ou byte nulo: só aparece antes de decodificar.
+RAW_TRAVERSAL_RE = re.compile(r"\.\.%(?:c0%af|e0%80%af|c1%9c|c0%9v|25c0%25af)|%00", re.I)
 # Arquivos que nunca deveriam estar públicos (testado só no caminho, sem a query).
 SENSITIVE_RE = re.compile(
-    r"/\.env(?:\.\w+)?$|/\.git(?:/|$)|/\.svn/|/\.aws/|/\.ssh/|id_rsa|/\.ht(?:access|passwd)$|wp-config\.php"
-    r"|/config\.(?:json|ya?ml|php)$|\.(?:bak|old|swp|sql|tar\.gz|zip)$|/phpinfo\.php$|/server-status$",
+    r"/\.env(?:\.\w+)?$|/\.git(?:/|$)|/\.svn/|/\.hg/|/\.aws/|/\.ssh/|/\.docker/|/\.kube/|/\.npmrc$|/\.DS_Store$"
+    r"|id_rsa|/\.ht(?:access|passwd)$|wp-config\.php|/web\.config$|/config\.(?:json|ya?ml|php)$"
+    r"|\.(?:bak|old|orig|swp|sql|tar\.gz|tgz|zip|7z|rar|dump|sqlite3?)$|/phpinfo\.php$|/server-status$"
+    r"|/actuator/(?:env|heapdump)|/debug/pprof",
     re.I,
 )
 ATTACK_LABELS = {
@@ -86,12 +107,31 @@ UA_TOOLS = [
 ]
 
 _HEX_ESCAPE_RE = re.compile(r"\\x([0-9A-Fa-f]{2})")
+_UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9A-Fa-f]{4})|%u([0-9A-Fa-f]{4})")
+_SQL_COMMENT_RE = re.compile(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/")   # /* ... */ sem ambiguidade
+_MYSQL_EXEC_COMMENT_RE = re.compile(r"/\*!\d{0,6}")                # /*!50000UNION*/ executa o conteúdo
 
 
 def _decode(text: str) -> str:
-    """Desfaz \\x22 do nginx e a codificação de URL (duas vezes, para pegar %2527)."""
+    """Desfaz \\x22 do nginx e até três camadas de codificação de URL (%252527)."""
     text = _HEX_ESCAPE_RE.sub(lambda m: chr(int(m[1], 16)), text)
-    return unquote_plus(unquote_plus(text))
+    for _ in range(3):
+        decoded = unquote_plus(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text
+
+
+def normalize(text: str) -> str:
+    """O texto como o servidor vai interpretá-lo, sem os disfarces mais comuns:
+    codificação de URL, \\uXXXX, entidades HTML (&#x3C;), bytes nulos e comentários
+    SQL no lugar de espaços (UNION/**/SELECT, /*!50000UNION*/ SELECT)."""
+    text = _decode(text)
+    text = _UNICODE_ESCAPE_RE.sub(lambda m: chr(int(m[1] or m[2], 16)), text)
+    text = html.unescape(text).replace("\x00", "")
+    text = _MYSQL_EXEC_COMMENT_RE.sub(" ", text)
+    return _SQL_COMMENT_RE.sub(" ", text).replace("*/", " ")
 
 
 def parse_request_line(line: str) -> dict | None:
@@ -117,11 +157,15 @@ MAX_INSPECT = 8_192   # caracteres analisados por requisição: limita o custo d
 
 def classify_request(req: dict) -> str | None:
     """Tipo de ataque da requisição ("sqli", "xss", ...) ou None."""
-    decoded = _decode(req["path"][:MAX_INSPECT])
+    raw = req["path"][:MAX_INSPECT]
+    text = normalize(raw)
+    ua = normalize(req["ua"][:MAX_INSPECT])
     for kind, pattern in ATTACK_PATTERNS:
-        if pattern.search(decoded) or (kind == "rce" and pattern.search(req["ua"][:MAX_INSPECT])):
+        if pattern.search(text) or (kind != "traversal" and pattern.search(ua)):
             return kind
-    if SENSITIVE_RE.search(decoded.split("?", 1)[0]):
+        if kind == "traversal" and RAW_TRAVERSAL_RE.search(raw):
+            return kind
+    if SENSITIVE_RE.search(_decode(raw).split("?", 1)[0]):
         return "sensitive"
     return None
 

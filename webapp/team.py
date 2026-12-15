@@ -14,6 +14,8 @@ import time
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 
+from . import mailer
+from .auth import EMAIL_RE
 from .db import get_db
 from .security import (ROLE_LABELS, ROLE_RANK, audit, login_required, require, switch_org, token_hash,
                        current_user, load_memberships)
@@ -21,6 +23,15 @@ from .security import (ROLE_LABELS, ROLE_RANK, audit, login_required, require, s
 bp = Blueprint("team", __name__)
 
 INVITE_TTL = 7 * 24 * 3600
+
+INVITE_EMAIL = """Olá,
+
+{inviter} convidou você para a organização "{org}" no Log Analyzer, como {role}.
+
+Para aceitar, abra o link abaixo. Ele vale por 7 dias e só funciona uma vez.
+Se ainda não tem conta, crie uma com este mesmo e-mail:
+{link}
+"""
 
 AUDIT_LABELS = {
     "app_criada": "criou a aplicação",
@@ -53,12 +64,14 @@ def _admin_count(org_id: int) -> int:
                             (org_id,)).fetchone()[0]
 
 
-def _team_page(invite_link: str | None = None, invite_email: str | None = None, error: str | None = None):
+def _team_page(invite_link: str | None = None, invite_email: str | None = None, error: str | None = None,
+               invite_emailed: bool = False):
     invitations = get_db().execute(
         "SELECT * FROM invitations WHERE org_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY id DESC",
         (g.org["id"], time.time())).fetchall()
     return render_template("team/index.html", members=_members(), invitations=invitations, roles=ROLE_LABELS,
                            invite_link=invite_link, invite_email=invite_email, error=error,
+                           invite_emailed=invite_emailed,
                            admin_count=_admin_count(g.org["id"]))
 
 
@@ -92,7 +105,7 @@ def invite():
     email = request.form.get("email", "").strip()
     role = request.form.get("role", "")
     db = get_db()
-    if len(email) > 254 or "@" not in email:
+    if len(email) > 254 or not EMAIL_RE.match(email):
         return _team_page(error="Digite um e-mail válido.")
     if role not in ROLE_LABELS:
         return _team_page(error="Escolha um papel.")
@@ -107,7 +120,12 @@ def invite():
                (g.org["id"], email, role, token_hash(token), g.user["id"], time.time() + INVITE_TTL))
     audit("convite_criado", f"{email} ({ROLE_LABELS[role]})")
     db.commit()
-    return _team_page(invite_link=url_for("team.accept", token=token, _external=True), invite_email=email)
+    link = url_for("team.accept", token=token, _external=True)      # mostrado só para o próprio admin
+    public_link = mailer.external_url("team.accept", token=token)    # o do e-mail nunca usa o Host do pedido
+    emailed = bool(public_link) and mailer.send(
+        email, f"Convite para {g.org['name']} no Log Analyzer",
+        INVITE_EMAIL.format(inviter=g.user["email"], org=g.org["name"], role=ROLE_LABELS[role], link=public_link))
+    return _team_page(invite_link=link, invite_email=email, invite_emailed=emailed)
 
 
 @bp.route("/equipe/convites/<int:invite_id>/cancelar", methods=["POST"])

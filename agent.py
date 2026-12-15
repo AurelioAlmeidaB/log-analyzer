@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 BATCH_BYTES = 512 * 1024        # até ~512 KB por envio
 MAX_LINES_PER_BATCH = 5_000     # o servidor aceita até 10 mil
+MAX_LINE_BYTES = 8_192          # o servidor guarda no máximo isso de cada linha
 USER_AGENT = "log-analyzer-agent/1.0"
 
 
@@ -75,16 +76,30 @@ def save_state(path: str, state: dict) -> None:
 
 
 def read_new_lines(log_path: str, state: dict) -> tuple[list[str], dict]:
-    """Linhas completas depois do ponto salvo, e o novo ponto. Não avança em linha pela metade."""
+    """Linhas completas depois do ponto salvo, e o novo ponto. Não avança em linha pela metade.
+
+    Uma linha maior que o lote inteiro (512 KB) é enviada cortada e o resto dela é
+    pulado; sem isso o agente ficaria parado nela para sempre.
+    """
     st = os.stat(log_path)
     offset = state.get("offset", 0)
+    skipping = state.get("skip", False)
     if state.get("inode") != st.st_ino or st.st_size < offset:
-        offset = 0              # arquivo novo (rotação) ou truncado
+        offset, skipping = 0, False          # arquivo novo (rotação) ou truncado
     with open(log_path, "rb") as f:
         f.seek(offset)
         data = f.read(BATCH_BYTES)
+    if skipping:                             # ainda no meio da linha gigante: pula até o fim dela
+        newline = data.find(b"\n")
+        if newline == -1:
+            return [], {"inode": st.st_ino, "offset": offset + len(data), "skip": len(data) > 0}
+        offset += newline + 1
+        data = data[newline + 1:]
     end = data.rfind(b"\n")
     if end == -1:
+        if len(data) == BATCH_BYTES:         # linha maior que o lote: manda o começo e pula o resto
+            cut = data[:MAX_LINE_BYTES].decode("utf-8", errors="replace") + " [linha cortada pelo agente]"
+            return [cut], {"inode": st.st_ino, "offset": offset + len(data), "skip": True}
         return [], {"inode": st.st_ino, "offset": offset}
     raw = data[:end].split(b"\n")[:MAX_LINES_PER_BATCH]
     consumed = sum(len(line) + 1 for line in raw)
@@ -169,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="na primeira execução, ignora o que já está no arquivo e envia só o que chegar depois")
     args = parser.parse_args(argv)
 
+    if args.intervalo < 1:
+        parser.error("--intervalo precisa ser de pelo menos 1 segundo")
     key = args.chave or os.environ.get("LA_CHAVE", "")
     if not key:
         parser.error("informe a chave em LA_CHAVE (ou --chave)")

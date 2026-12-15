@@ -316,6 +316,11 @@ class TestHardening(SecurityTestCase):
             self.assertEqual(self.post("/entrar/codigo", {"code": "abcde-fghjk"}).status_code, expected)
             self.logout()
 
+    def test_totp_secret_is_encrypted_at_rest(self):
+        stored = self.db().execute("SELECT totp_secret FROM users WHERE email = 'alice@exemplo.com'").fetchone()[0]
+        self.assertTrue(stored.startswith("enc:"))
+        self.assertNotIn(self.secret_for("alice@exemplo.com"), stored)
+
     def test_database_file_is_private(self):
         self.assertEqual(stat.S_IMODE(os.stat(self.db_path).st_mode), 0o600)
 
@@ -324,9 +329,13 @@ class TestHardening(SecurityTestCase):
         self.assertIn("Senha incorreta", self.admin.get(response.location).get_data(as_text=True))
         old_secret = self.secret_for("alice@exemplo.com")
         self.post("/conta/2fa", {"password": PASSWORD})
-        new_secret = self.db().execute("SELECT totp_pending FROM users WHERE email = 'alice@exemplo.com'").fetchone()[0]
+        from webapp import crypto
+
+        pending = self.db().execute("SELECT totp_pending FROM users WHERE email = 'alice@exemplo.com'").fetchone()[0]
+        with self.app.app_context():
+            new_secret = crypto.decrypt(pending)
         self.post("/conta/2fa/configurar", {"code": totp.code_at(new_secret, totp.current_step())})
-        stored = self.db().execute("SELECT totp_secret FROM users WHERE email = 'alice@exemplo.com'").fetchone()[0]
+        stored = self.secret_for("alice@exemplo.com")
         self.assertEqual(stored, new_secret)
         self.assertNotEqual(stored, old_secret)
 
@@ -364,11 +373,12 @@ class TestMigration(unittest.TestCase):
 
         create_app({"TESTING": True, "DATABASE": path, "SECRET_KEY": "x"})
         db = sqlite3.connect(path)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
         org_id, role = db.execute("SELECT org_id, role FROM memberships WHERE user_id = 7").fetchone()
         self.assertEqual(role, "admin")
         self.assertEqual(db.execute("SELECT org_id FROM apps WHERE name = 'Antiga'").fetchone()[0], org_id)
         self.assertEqual(db.execute("SELECT name FROM orgs").fetchone()[0], "Organização de ana")
+        self.assertTrue(db.execute("SELECT totp_secret FROM users").fetchone()[0].startswith("enc:"))
 
 
 if __name__ == "__main__":

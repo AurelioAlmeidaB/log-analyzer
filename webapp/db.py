@@ -168,6 +168,32 @@ MIGRATIONS = {
 
     ALTER TABLE apps ADD COLUMN alerts_version INTEGER NOT NULL DEFAULT -1;
     """,
+    # Versão 4: alertas de gravidade baixa agrupados, cache da análise e recuperação de senha.
+    4: """
+    -- Varreduras viram um alerta só por aplicação (ip = '*'), com a lista de IPs.
+    ALTER TABLE alerts ADD COLUMN ip_count INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE alerts ADD COLUMN ip_list TEXT NOT NULL DEFAULT '[]';
+    DELETE FROM alerts WHERE severity = 'baixo' AND ip != '*' AND status = 'novo'
+        AND id NOT IN (SELECT alert_id FROM alert_events WHERE user_id IS NOT NULL);
+    UPDATE apps SET alerts_version = -1;
+
+    -- Resultado da análise guardado por versão: abrir o painel não refaz o trabalho.
+    CREATE TABLE analysis_cache (
+        app_id     INTEGER PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
+        version    INTEGER NOT NULL,
+        data       BLOB NOT NULL,              -- JSON comprimido com zlib
+        created_at REAL NOT NULL
+    );
+
+    -- Recuperação de senha por e-mail: link de uso único, guardado só como hash.
+    CREATE TABLE password_resets (
+        id         INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at REAL NOT NULL,
+        used_at    TEXT
+    );
+    """,
 }
 
 
@@ -176,6 +202,7 @@ def get_db() -> sqlite3.Connection:
         g.db = sqlite3.connect(current_app.config["DATABASE"], timeout=10)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        g.db.execute("PRAGMA synchronous = NORMAL")   # seguro com WAL e bem mais rápido para o agente
     return g.db
 
 

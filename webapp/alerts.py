@@ -29,6 +29,7 @@ from .security import audit, can, login_required, require, switch_org
 bp = Blueprint("alerts", __name__)
 
 MAX_NOTE = 2000
+PAGE_SIZE = 100
 NOTE_REQUIRED = {"resolvido", "falso_positivo"}
 QUEUES = {   # aba -> status incluídos
     "abertos": ("novo", "em_analise"),
@@ -41,6 +42,12 @@ QUEUES = {   # aba -> status incluídos
 QUEUE_LABELS = {"abertos": "Abertos", "novo": "Novos", "em_analise": "Em análise", "resolvido": "Resolvidos",
                 "falso_positivo": "Falsos positivos", "todos": "Todos"}
 SEVERITY_LABELS = {"critico": "Crítico", "alto": "Alto", "medio": "Médio", "baixo": "Baixo"}
+
+
+@bp.app_template_filter("alert_ip")
+def alert_ip(alert) -> str:
+    """IP do alerta, ou "vários IPs (N)" quando é uma varredura agrupada."""
+    return f"vários IPs ({alert['ip_count']})" if alert["ip"] == "*" else alert["ip"]
 
 
 @bp.app_context_processor
@@ -83,17 +90,22 @@ def index():
         f"SELECT status, COUNT(*) FROM alerts JOIN apps ON apps.id = alerts.app_id WHERE {' AND '.join(where)} "
         "GROUP BY status", params).fetchall())
     statuses = QUEUES[queue]
+    tab_counts = {q: sum(counts.get(s, 0) for s in st) for q, st in QUEUES.items()}
+    total = tab_counts[queue]
+    pages = max(1, -(-total // PAGE_SIZE))
+    page = min(max(request.args.get("pagina", 1, type=int) or 1, 1), pages)
     rows = db.execute(
         "SELECT alerts.*, apps.name AS app_name, users.email AS assignee_email FROM alerts "
         "JOIN apps ON apps.id = alerts.app_id LEFT JOIN users ON users.id = alerts.assignee_id "
         f"WHERE {' AND '.join(where)} AND alerts.status IN ({','.join('?' * len(statuses))}) "
-        f"ORDER BY {SEVERITY_SQL}, alerts.updated_at DESC LIMIT 500", params + list(statuses)).fetchall()
+        f"ORDER BY {SEVERITY_SQL}, alerts.updated_at DESC, alerts.id DESC LIMIT ? OFFSET ?",
+        [*params, *statuses, PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
     apps = db.execute("SELECT id, name FROM apps WHERE org_id = ? ORDER BY name COLLATE NOCASE",
                       (g.org["id"],)).fetchall()
-    tab_counts = {q: sum(counts.get(s, 0) for s in st) for q, st in QUEUES.items()}
     return render_template("alerts/index.html", alerts=rows, queue=queue, queues=QUEUE_LABELS, tab_counts=tab_counts,
                            severity=severity, severities=SEVERITY_LABELS, app_id=app_id, apps=apps, mine=mine,
-                           status_labels=STATUS_LABELS)
+                           status_labels=STATUS_LABELS, page=page, pages=pages, total=total,
+                           first=(page - 1) * PAGE_SIZE + 1, last=min(page * PAGE_SIZE, total))
 
 
 def _get_alert(alert_id: int, action: str = "view"):
@@ -127,6 +139,7 @@ def detail(alert_id: int):
         "SELECT alert_events.*, users.email FROM alert_events LEFT JOIN users ON users.id = alert_events.user_id "
         "WHERE alert_id = ? ORDER BY alert_events.id DESC", (alert_id,)).fetchall()
     return render_template("alerts/detail.html", alert=alert, evidence=evidence, history=history,
+                           ip_list=json.loads(alert["ip_list"]),
                            status_labels=STATUS_LABELS, severities=SEVERITY_LABELS,
                            fix=REMEDIATION.get(alert["type"]), can_triage=can("triage", alert["my_role"]),
                            note_required=NOTE_REQUIRED)
@@ -144,7 +157,7 @@ def update(alert_id: int):
     db = get_db()
     action = request.form.get("action", "")
     note = request.form.get("note", "").strip()
-    label = f"#{alert['id']} {alert['title']} ({alert['ip']})"
+    label = f"#{alert['id']} {alert['title']} ({alert_ip(alert)})"
     back = redirect(url_for("alerts.detail", alert_id=alert_id))
 
     if len(note) > MAX_NOTE:

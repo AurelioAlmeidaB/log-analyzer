@@ -42,7 +42,7 @@
     {% for a in open_alerts %}
     <li><a href="{{ url_for('alerts.detail', alert_id=a.id) }}">
       <span class="badge {{ a.severity }}">{{ risk[a.severity] }}</span>
-      <span class="alert-title">{{ a.title }} <span class="mono muted">{{ a.ip }}</span></span>
+      <span class="alert-title">{{ a.title }} <span class="mono muted">{{ a|alert_ip }}</span></span>
       <span class="status {{ a.status }}">{{ status_labels[a.status] }}</span></a></li>
     {% endfor %}
   </ul>

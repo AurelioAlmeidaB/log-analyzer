@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+import secrets
 import sqlite3
 import time
 
@@ -18,7 +19,7 @@ from flask import (Blueprint, abort, current_app, flash, g, redirect, render_tem
                    url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import totp
+from . import crypto, mailer, totp
 from .db import get_db
 from .security import (audit, clear_failures, client_ip, create_personal_org, end_other_sessions, end_session,
                        login_required, record_failure, retry_after, safe_next, start_session, token_hash)
@@ -34,6 +35,28 @@ WINDOW = 15 * 60
 PENDING_TTL = 5 * 60   # tempo para digitar o código depois da senha
 SETUP_TTL = 15 * 60    # tempo para configurar o 2FA depois do cadastro
 MAX_PASSWORD = 128
+RESET_TTL = 3600       # o link de nova senha vale 1 hora
+RESET_LIMIT_IP = 5     # pedidos de nova senha por IP em 1 h
+RESET_LIMIT_EMAIL = 3  # pedidos de nova senha por e-mail em 1 h
+
+RESET_EMAIL = """Olá,
+
+Alguém (provavelmente você) pediu para criar uma senha nova no Log Analyzer.
+
+Para criar a senha, abra o link abaixo. Ele vale por 1 hora e só funciona uma vez:
+{link}
+
+Depois disso, o login continua pedindo o código do app autenticador.
+
+Se não foi você, ignore este e-mail: sua senha continua a mesma.
+"""
+
+PASSWORD_CHANGED_EMAIL = """Olá,
+
+A senha da sua conta no Log Analyzer acabou de ser alterada, e as sessões abertas foram encerradas.
+
+Se não foi você, use "Esqueci minha senha" agora e troque também o app autenticador.
+"""
 
 COMMON_PASSWORDS = {
     "1234567890", "12345678910", "0123456789", "1q2w3e4r5t", "qwertyuiop", "abcdefghij",
@@ -79,6 +102,11 @@ def _pepper() -> str:
     return current_app.config["SECRET_KEY"]
 
 
+def _peppered(code: str) -> list[str]:
+    """Hash do código com a chave atual e com as antigas ainda aceitas (troca de chave)."""
+    return [totp.hash_recovery_code(code, key) for key in crypto.server_keys()]
+
+
 def _begin_setup(user_id: int, next_url: str | None = None) -> None:
     session.clear()
     session["setup_uid"] = user_id
@@ -99,8 +127,9 @@ def _use_recovery_code(db, user_id: int, code: str) -> bool:
     # UPDATE condicional: dois pedidos ao mesmo tempo não usam o mesmo código.
     cur = db.execute(
         "UPDATE recovery_codes SET used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND used_at IS NULL "
-        "AND ((scheme = 'hmac' AND code_hash = ?) OR (scheme = 'sha256' AND code_hash = ?))",
-        (user_id, totp.hash_recovery_code(code, _pepper()), totp.legacy_hash_recovery_code(code)))
+        f"AND ((scheme = 'hmac' AND code_hash IN ({','.join('?' * len(crypto.server_keys()))})) "
+        "OR (scheme = 'sha256' AND code_hash = ?))",
+        (user_id, *_peppered(code), totp.legacy_hash_recovery_code(code)))
     return cur.rowcount == 1
 
 
@@ -155,11 +184,11 @@ def _setup_page(user, secret: str, action: str, error: str | None, reset: bool):
 
 
 def _pending_secret(db, user) -> str:
-    secret = user["totp_pending"]
-    if not secret:
-        secret = totp.new_secret()
-        db.execute("UPDATE users SET totp_pending = ? WHERE id = ?", (secret, user["id"]))
-        db.commit()
+    if user["totp_pending"]:
+        return crypto.decrypt(user["totp_pending"])
+    secret = totp.new_secret()
+    db.execute("UPDATE users SET totp_pending = ? WHERE id = ?", (crypto.encrypt(secret), user["id"]))
+    db.commit()
     return secret
 
 
@@ -195,7 +224,7 @@ def setup_2fa():
         step, error = _confirm_code(db, user, secret)
         if step is not None:
             db.execute("UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_last_step = ? WHERE id = ?",
-                       (secret, step, uid))
+                       (crypto.encrypt(secret), step, uid))
             codes = _store_recovery_codes(db, uid)
             db.commit()
             next_url = session.get("next")
@@ -259,7 +288,7 @@ def verify_2fa():
             if totp.looks_like_recovery_code(code):
                 ok = used_recovery = _use_recovery_code(db, uid, code)
             else:
-                step = totp.verify(user["totp_secret"], code, user["totp_last_step"])
+                step = totp.verify(crypto.decrypt(user["totp_secret"]), code, user["totp_last_step"])
                 if step is not None:
                     cur = db.execute("UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?",
                                      (step, uid, step))
@@ -319,6 +348,7 @@ def change_password():
         db.commit()
         clear_failures(key)
         start_session(uid, session.get("org_id"))
+        mailer.send(g.user["email"], "Sua senha foi alterada", PASSWORD_CHANGED_EMAIL)
         flash("Senha alterada. As outras sessões foram encerradas.")
     return redirect(url_for("auth.account"))
 
@@ -338,7 +368,8 @@ def new_recovery_codes():
     uid = g.user["id"]
     key = f"2fa:{uid}"
     wait = retry_after(key, CODE_LIMIT, WINDOW)
-    step = None if wait else totp.verify(g.user["totp_secret"], request.form.get("code", ""), g.user["totp_last_step"])
+    step = None if wait else totp.verify(crypto.decrypt(g.user["totp_secret"]), request.form.get("code", ""),
+                                         g.user["totp_last_step"])
     if wait:
         flash(f"Muitos códigos errados. Tente de novo em {wait_text(wait)}.", "error")
         return redirect(url_for("auth.account"))
@@ -371,7 +402,7 @@ def reset_2fa_start():
         return redirect(url_for("auth.account"))
     clear_failures(key)
     db = get_db()
-    db.execute("UPDATE users SET totp_pending = ? WHERE id = ?", (totp.new_secret(), uid))
+    db.execute("UPDATE users SET totp_pending = ? WHERE id = ?", (crypto.encrypt(totp.new_secret()), uid))
     db.commit()
     session["reset_2fa_at"] = time.time()
     return redirect(url_for("auth.reset_2fa"))
@@ -383,14 +414,14 @@ def reset_2fa():
     if time.time() - session.get("reset_2fa_at", 0) > SETUP_TTL or not g.user["totp_pending"]:
         return redirect(url_for("auth.account"))
     db = get_db()
-    secret = g.user["totp_pending"]
+    secret = crypto.decrypt(g.user["totp_pending"])
     error = None
     if request.method == "POST":
         step, error = _confirm_code(db, g.user, secret)
         if step is not None:
             uid = g.user["id"]
             db.execute("UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_last_step = ? WHERE id = ?",
-                       (secret, step, uid))
+                       (crypto.encrypt(secret), step, uid))
             codes = _store_recovery_codes(db, uid)
             db.execute("DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?",
                        (uid, token_hash(session.get("sid", ""))))
@@ -401,3 +432,68 @@ def reset_2fa():
             return render_template("auth/recovery_codes.html", codes=codes, first_time=False,
                                    next=url_for("auth.account"))
     return _setup_page(g.user, secret, url_for("auth.reset_2fa"), error, reset=True)
+
+
+# --- Recuperação de senha por e-mail ------------------------------------------------------
+
+
+@bp.route("/senha/esqueci", methods=["GET", "POST"])
+def forgot_password():
+    if not mailer.available():
+        abort(404)
+    sent, error, status, email = False, None, 200, ""
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()[:254]
+        ip_key, email_key = f"reset-ip:{client_ip()}", f"reset:{email.lower()}"
+        wait = max(retry_after(ip_key, RESET_LIMIT_IP, 3600), retry_after(email_key, RESET_LIMIT_EMAIL, 3600))
+        if wait:
+            error, status = f"Muitos pedidos. Tente de novo em {wait_text(wait)}.", 429
+        else:
+            record_failure(ip_key, email_key)
+            db = get_db()
+            user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            if user is not None and mailer.external_url("auth.login"):
+                token = secrets.token_urlsafe(32)
+                db.execute("DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL", (user["id"],))
+                db.execute("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+                           (user["id"], token_hash(token), time.time() + RESET_TTL))
+                db.commit()
+                link = mailer.external_url("auth.reset_password", token=token)
+                mailer.send(user["email"], "Criar uma senha nova no Log Analyzer", RESET_EMAIL.format(link=link))
+            sent = True      # mesma resposta exista a conta ou não: não revela quem tem cadastro
+    return render_template("auth/forgot.html", sent=sent, error=error, email=email), status
+
+
+@bp.route("/senha/nova/<token>", methods=["GET", "POST"])
+def reset_password(token: str):
+    db = get_db()
+    reset = db.execute(
+        "SELECT password_resets.*, users.email FROM password_resets JOIN users ON users.id = password_resets.user_id "
+        "WHERE token_hash = ?", (token_hash(token),)).fetchone()
+    if reset is None or reset["used_at"] or reset["expires_at"] < time.time():
+        return render_template("auth/reset.html", invalid=True), 400
+    error = None
+    if request.method == "POST":
+        new = request.form.get("password", "")
+        if new != request.form.get("confirm", ""):
+            error = "As duas senhas não são iguais."
+        else:
+            error = password_problem(new, reset["email"])
+        if not error:
+            cur = db.execute("UPDATE password_resets SET used_at = CURRENT_TIMESTAMP WHERE id = ? AND used_at IS NULL",
+                             (reset["id"],))
+            if cur.rowcount != 1:
+                return render_template("auth/reset.html", invalid=True), 400
+            uid = reset["user_id"]
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (_hash(new), uid))
+            db.execute("DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL", (uid,))
+            db.execute("DELETE FROM user_sessions WHERE user_id = ?", (uid,))      # derruba todos os navegadores
+            db.execute("INSERT INTO audit_events (org_id, user_id, action, ip) VALUES (NULL, ?, 'senha_redefinida', ?)",
+                       (uid, client_ip()))
+            db.commit()
+            clear_failures(f"login:{reset['email'].lower()}")
+            mailer.send(reset["email"], "Sua senha foi alterada", PASSWORD_CHANGED_EMAIL)
+            session.clear()
+            flash("Senha nova salva. Entre com ela e com o código do app autenticador.")
+            return redirect(url_for("auth.login"))
+    return render_template("auth/reset.html", invalid=False, error=error, email=reset["email"])

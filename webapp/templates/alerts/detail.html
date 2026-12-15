@@ -5,7 +5,7 @@
   <div>
     <p class="muted"><a href="{{ url_for('alerts.index') }}">Alertas</a> / #{{ alert.id }}</p>
     <h1>{{ alert.title }}</h1>
-    <p class="sub"><span class="mono">{{ alert.ip }}</span> em <a href="{{ url_for('monitor.detail', app_id=alert.app_id) }}">{{ alert.app_name }}</a></p>
+    <p class="sub"><span class="mono">{{ alert|alert_ip }}</span> em <a href="{{ url_for('monitor.detail', app_id=alert.app_id) }}">{{ alert.app_name }}</a></p>
   </div>
   <a class="btn" href="{{ url_for('monitor.dashboard', app_id=alert.app_id) }}">Abrir painel</a>
 </div>
@@ -18,6 +18,7 @@
   <dl class="facts field">
     <dt>Responsável</dt><dd>{{ alert.assignee_email or "ninguém" }}{% if alert.assignee_id == g.user.id %} (você){% endif %}</dd>
     <dt>Ocorrências</dt><dd>{{ alert.occurrences }}</dd>
+    {% if alert.ip == '*' %}<dt>IPs</dt><dd class="mono small">{{ ip_list|join(", ") }}{% if alert.ip_count > ip_list|length %} e mais {{ alert.ip_count - ip_list|length }}{% endif %}</dd>{% endif %}
     <dt>No log</dt><dd>{{ alert.first_time }}{% if alert.last_time != alert.first_time %} → {{ alert.last_time }}{% endif %}</dd>
     <dt>Última ocorrência nova</dt><dd>{{ alert.updated_at|ago }}</dd>
   </dl>

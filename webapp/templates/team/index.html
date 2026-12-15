@@ -6,7 +6,11 @@
 {% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
 {% if invite_link %}
 <div class="alert warn" role="status">
+  {% if invite_emailed %}
+  <p><strong>Convite enviado por e-mail para {{ invite_email }}.</strong> Se não chegar, envie você mesmo o link abaixo. Ele vale por 7 dias, uma vez, e só para esse e-mail.</p>
+  {% else %}
   <p><strong>Envie este link para {{ invite_email }}.</strong> Ele vale por 7 dias, uma vez, e só para esse e-mail. Não aparece de novo.</p>
+  {% endif %}
   <div class="copy field"><pre id="invite-link" class="key">{{ invite_link }}</pre><button class="btn small" type="button" data-copy="invite-link">Copiar</button></div>
 </div>
 {% endif %}

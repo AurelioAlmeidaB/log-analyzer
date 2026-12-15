@@ -1,6 +1,5 @@
 """Testes da aplicação web: login com 2FA, proteções e monitoramento. Precisam do Flask."""
 
-import io
 import os
 import re
 import sqlite3
@@ -51,8 +50,11 @@ class WebAppTestCase(unittest.TestCase):
         return conn
 
     def secret_for(self, email):
+        from webapp import crypto
+
         row = self.db().execute("SELECT totp_secret, totp_pending FROM users WHERE email = ?", (email,)).fetchone()
-        return row["totp_secret"] or row["totp_pending"]
+        with self.app.app_context():
+            return crypto.decrypt(row["totp_secret"] or row["totp_pending"])
 
     def code(self, email, offset=0):
         return totp.code_at(self.secret_for(email), totp.current_step() + offset)
@@ -117,9 +119,14 @@ class TestSignupAndLogin(WebAppTestCase):
     def test_totp_code_cannot_be_reused(self):
         self.signup()
         self.logout()
-        self.assertEqual(self.login(code_offset=1).status_code, 302)
-        self.logout()
-        response = self.login(code_offset=1)                              # mesmo código de novo
+        # O mesmo código nas duas vezes. Recalcular o código na segunda tentativa deixava
+        # o teste instável: na virada dos 30 s ele mudava e não testava reuso de verdade.
+        code = self.code("maria@exemplo.com", 1)
+        for expected in (302, 200):
+            self.post("/entrar", {"email": "maria@exemplo.com", "password": PASSWORD})
+            response = self.post("/entrar/codigo", {"code": code})
+            self.assertEqual(response.status_code, expected)
+            self.logout()
         self.assertIn("Código incorreto ou já usado.", response.get_data(as_text=True))
 
     def test_recovery_code_works_once(self):

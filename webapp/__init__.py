@@ -18,6 +18,10 @@ from __future__ import annotations
 import os
 import secrets
 from datetime import timedelta
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from flask import Flask
 
 
 def _load_or_create_secret(instance_path: str) -> str:
@@ -51,6 +55,11 @@ def create_app(config: dict | None = None) -> Flask:
     )
     if config:
         app.config.update(config)
+    # Análise em segundo plano quando o agente envia linhas; nos testes, tudo síncrono.
+    app.config.setdefault("ANALYSIS_IN_BACKGROUND", not app.testing and os.environ.get("LA_ANALYSIS_SYNC") != "1")
+    old_keys = [k.strip() for k in os.environ.get("LA_OLD_SECRET_KEYS", "").split(",") if k.strip()]
+    if not app.config.get("SECRET_KEY_FALLBACKS"):
+        app.config["SECRET_KEY_FALLBACKS"] = old_keys          # sessões e segredos com a chave antiga
     if not app.config.get("SECRET_KEY"):
         app.config["SECRET_KEY"] = os.environ.get("LA_SECRET_KEY") or _load_or_create_secret(app.instance_path)
 
@@ -59,9 +68,14 @@ def create_app(config: dict | None = None) -> Flask:
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
-    from . import alerts, auth, db, monitor, security, team
+    from . import alerts, auth, db, mailer, monitor, security, team
 
+    mailer.init_app(app)
+    app.jinja_env.globals["mail_available"] = mailer.available
     db.init_app(app)
+    from . import crypto
+
+    crypto.init_app(app)                 # cifra segredos antigos do 2FA guardados em texto
     security.init_app(app)
     app.register_blueprint(auth.bp)
     app.register_blueprint(monitor.bp)
@@ -89,6 +103,16 @@ def create_app(config: dict | None = None) -> Flask:
     def bad_request(err):
         return render_template("error.html", title="Pedido inválido",
                                message=getattr(err, "description", "") or "Recarregue a página e tente de novo."), 400
+
+    @app.errorhandler(405)
+    def method_not_allowed(_):
+        return render_template("error.html", title="Ação não disponível",
+                               message="Esse endereço não aceita esse tipo de acesso. Use os botões da página."), 405
+
+    @app.errorhandler(500)
+    def server_error(_):
+        return render_template("error.html", title="Algo deu errado",
+                               message="O erro foi registrado. Tente de novo; se continuar, avise o administrador."), 500
 
     @app.errorhandler(413)
     def too_large(_):

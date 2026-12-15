@@ -33,6 +33,7 @@ import web_log_analyzer as web
 from log_analyzer import (
     DEFAULT_THRESHOLD,
     LOGIN_RE,
+    MAX_REPEAT,
     TIMESTAMP,
     count_failures_by_ip,
     detect_bruteforce,
@@ -124,6 +125,35 @@ def to_datetime(ts: str) -> datetime | None:
         return None
 
 
+def to_datetimes(timestamps: list[str]) -> list[datetime | None]:
+    """Converte uma sequência de datas do log, deduzindo o ano do formato clássico do syslog.
+
+    "Nov 22 02:47:03" não tem ano. Como o log é lido na ordem, quando o mês volta
+    (dezembro -> janeiro) é porque o ano virou: sem isso, 31/12 23:59 -> 01/01 00:00
+    daria um intervalo negativo.
+    """
+    result = []
+    year, last_month = 2000, None
+    for ts in timestamps:
+        if ts and ts[0].isalpha():
+            month = MONTHS.get(ts[:3])
+            if month and last_month and month < last_month:
+                year += 1
+            last_month = month or last_month
+            try:
+                month_name, day, hms = ts.split()
+                hour, minute, second = map(int, hms.split(":"))
+                day = int(day)
+                if month == 2 and day == 29 and not (year % 4 == 0 and (year % 100 or year % 400 == 0)):
+                    day = 28                    # 29/02 num ano deduzido que não é bissexto
+                result.append(datetime(year, month, day, hour, minute, second))
+            except (ValueError, TypeError):
+                result.append(None)
+        else:
+            result.append(to_datetime(ts) if ts else None)
+    return result
+
+
 def pretty_time(ts: str | None) -> str:
     """Data curta para ler: datas com ano viram 27/11/2026 03:10:01."""
     if not ts:
@@ -148,7 +178,7 @@ def host_port(host: str, port: str) -> str:
 
 def pace(timestamps: list[str], min_events: int = 3, machine_seconds: float = MACHINE_PACE_SECONDS):
     """Mediana dos segundos entre eventos e se o ritmo é de máquina."""
-    times = [to_datetime(t) for t in timestamps]
+    times = to_datetimes(timestamps)
     gaps = []
     for a, b in zip(times, times[1:]):
         if a and b:
@@ -271,7 +301,7 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         login = LOGIN_RE.search(text)
         if login:
             kind, ip, info = login["status"].lower(), login["ip"], {}
-            for _ in range(int(login["repeat"] or 1)):
+            for _ in range(min(int(login["repeat"] or 1), MAX_REPEAT)):
                 events.append({
                     "time": login["time"], "user": login["user"], "ip": ip,
                     "status": kind, "invalid": bool(login["invalid"]), "line": n,
@@ -827,7 +857,24 @@ def analyze_lines(lines: list[str], kind: str = "auto", threshold: int = DEFAULT
         f"{pretty_time(data['period']['start'])} → {pretty_time(data['period']['end'])}",
         f"gerado em {data['generated']}",
     ]
+    data["format_warning"] = format_warning(lines, kind, data["totals"]["events"])
     return data
+
+
+KIND_NAMES = {"ssh": "SSH (auth.log)", "web": "web (access.log do nginx/Apache)"}
+
+
+def format_warning(lines: list[str], kind: str, events: int) -> str | None:
+    """Aviso quando nada foi reconhecido: "nenhum ataque" num log do tipo errado é um falso negativo."""
+    if events or not any(line.strip() for line in lines):
+        return None
+    detected = detect_kind(lines)
+    text = f"Nenhuma linha foi reconhecida como log {KIND_NAMES[kind]}, então este painel não diz nada sobre ataques."
+    if detected != kind:
+        text += f" O arquivo parece ser um log {KIND_NAMES[detected]}: analise-o com o tipo certo."
+    else:
+        text += " Confira se o arquivo é mesmo desse tipo e está no formato padrão."
+    return text
 
 
 def analyze(path: str, threshold: int = DEFAULT_THRESHOLD, kind: str = "auto") -> dict:

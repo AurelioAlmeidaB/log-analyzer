@@ -26,6 +26,9 @@ from collections import Counter
 from typing import Iterable
 
 DEFAULT_THRESHOLD = 5
+# "message repeated N times" vem do log: sem teto, uma linha de 120 bytes com
+# N = 50 milhões criaria 50 milhões de eventos e esgotaria a memória.
+MAX_REPEAT = 10_000
 
 # --- Passo 1: regex -----------------------------------------------------------
 
@@ -74,7 +77,7 @@ def parse_line(line: str) -> dict | None:
 def repeat_count(line: str) -> int:
     """Quantas tentativas a linha representa (>1 em "message repeated N times")."""
     match = LOGIN_RE.search(line)
-    return int(match["repeat"]) if match and match["repeat"] else 1
+    return min(int(match["repeat"]), MAX_REPEAT) if match and match["repeat"] else 1
 
 
 # --- Passo 2: carregar eventos ------------------------------------------------
@@ -251,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     kind = detect_kind(lines) if args.tipo == "auto" else args.tipo
+    if args.tipo != "auto" and lines and detect_kind(lines) != kind:
+        print(f"Aviso: o arquivo parece ser um log {detect_kind(lines).upper()}, mas foi pedido --tipo {kind}.",
+              file=sys.stderr)
 
     if args.json:
         from dashboard import analyze_lines

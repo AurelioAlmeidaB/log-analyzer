@@ -321,6 +321,30 @@ class TestIPv6AndFormats(unittest.TestCase):
         self.assertIn("27/11/2026 03:10:01", " ".join(self.data["meta"]))
 
 
+class TestYearRollover(unittest.TestCase):
+    def test_new_year_does_not_break_intervals(self):
+        # O syslog clássico não tem ano: 31/12 -> 01/01 virava um intervalo negativo.
+        times = ["Dec 31 23:59:58", "Dec 31 23:59:59", "Jan  1 00:00:00", "Jan  1 00:00:01"]
+        median, machine = dashboard.pace(times)
+        self.assertEqual(median, 1)
+        self.assertTrue(machine)
+        converted = dashboard.to_datetimes(times)
+        self.assertEqual(converted[2].year, converted[1].year + 1)
+
+    def test_iso_dates_keep_their_year(self):
+        times = ["2026-12-31T23:59:59+00:00", "2027-01-01T00:00:01+00:00"]
+        self.assertEqual(dashboard.pace(times)[0], 2)
+
+    def test_brute_force_across_new_year_is_machine_paced(self):
+        lines = [f"Dec 31 23:59:{s:02d} web01 sshd[1]: Failed password for root from 198.51.100.9 port {s} ssh2"
+                 for s in (56, 57, 58, 59)]
+        lines += [f"Jan  1 00:00:{s:02d} web01 sshd[2]: Failed password for root from 198.51.100.9 port {s} ssh2"
+                  for s in (0, 1, 2)]
+        attacker = dashboard.analyze_lines(lines, kind="ssh")["attackers"][0]
+        self.assertEqual(attacker["median_gap"], 1)
+        self.assertTrue(attacker["machine_pace"])
+
+
 class TestCli(unittest.TestCase):
     def run_cli(self, *args):
         out = io.StringIO()

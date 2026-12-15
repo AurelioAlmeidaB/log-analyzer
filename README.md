@@ -5,7 +5,7 @@
 ![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-158-2ea44f)
+![Testes](https://img.shields.io/badge/testes-194-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 
 Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do nginx/Apache) e responde às perguntas que importam numa investigação:
@@ -31,7 +31,7 @@ Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do ngi
 - [Testes](#testes)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Colocar em produção](#colocar-em-produção)
-- [Limitações conhecidas](#limitações-conhecidas)
+- [Limitações resolvidas](#limitações-resolvidas)
 - [Próximos passos](#próximos-passos)
 - [Aviso](#aviso)
 
@@ -186,6 +186,8 @@ Formatos aceitos: data clássica do syslog (`Nov 22 02:47:03`) e RFC 3339 (`2026
 | Brute force no login | ≥ 5 senhas erradas do mesmo IP no formulário de login | alta |
 | Varredura | ≥ 20 respostas 404 ou ferramenta de varredura | baixa |
 
+Antes de comparar, o texto é **normalizado** como o servidor vai interpretá-lo, para pegar payloads disfarçados: até três camadas de codificação de URL (`%252527`), entidades HTML (`&#x3C;script`), `\u003c`, comentários SQL no lugar de espaços (`UNION/**/SELECT`, `/*!50000UNION*/`), bytes nulos (`%00`) e UTF-8 malformado (`..%c0%af`). Os testes conferem 22 disfarces e uma lista de requisições normais que **não** podem virar alerta.
+
 ### Qual ferramenta o atacante usou
 
 | Sinal no log | Ferramenta provável |
@@ -320,6 +322,7 @@ sequenceDiagram
 - **2FA obrigatório:** QR code para Google Authenticator, Microsoft Authenticator, Authy, 1Password ou Bitwarden. Ao digitar o sexto número, o código é enviado sozinho.
 - **8 códigos de recuperação** de uso único, para quem perder o celular, e opção de trocar o app autenticador confirmando a senha.
 - **Sessões revogáveis:** a página da conta lista onde você está conectado, com o botão "Encerrar as outras".
+- **Esqueci minha senha:** link por e-mail, de uso único e válido por 1 hora. O login continua pedindo o código do app, e todas as sessões abertas caem. A pessoa recebe um aviso por e-mail sempre que a senha muda.
 
 ### Organizações e papéis
 
@@ -407,7 +410,9 @@ Uma ferramenta de segurança precisa ser segura. Proteções implementadas:
 |---|---|
 | Senhas | hash **scrypt**; nunca guardadas em texto |
 | 2FA | TOTP (RFC 6238), validado com os vetores oficiais; tolera ±30 s; o mesmo código não serve duas vezes |
+| Segredo do 2FA | **cifrado no banco** (Fernet: AES + HMAC, chave derivada por HKDF da chave do servidor): quem copia só o banco não gera os códigos de ninguém |
 | Códigos de recuperação | uso único, guardados com **HMAC** e a chave do servidor: quem copia só o banco não consegue testá-los |
+| Links por e-mail | nova senha e convite usam o endereço configurado em `LA_PUBLIC_URL`, nunca o cabeçalho `Host` do pedido (que o atacante controla); link de senha vale 1 hora, uma vez |
 | Brute force no próprio login | 5 senhas erradas por conta ou 20 por IP em 15 min bloqueiam; 5 códigos 2FA errados por conta em 15 min; 10 tentativas de cadastro por IP por hora |
 | Enumeração de contas | mesma mensagem e mesmo tempo de resposta para "e-mail não existe" e "senha errada" |
 | Sessões | guardadas no servidor; sair, trocar a senha ou "encerrar as outras" revoga de verdade; terminam após 2 h sem uso ou 12 h no total |
@@ -418,7 +423,7 @@ Uma ferramenta de segurança precisa ser segura. Proteções implementadas:
 | Isolamento entre organizações | toda consulta junta o recurso com a participação da pessoa; o papel é conferido no servidor |
 | Chaves de API e convites | gerados com `secrets`, guardados só como hash, mostrados uma vez |
 | Redirecionamento aberto | `?next=` só aceita caminhos do próprio site, inclusive contra `/\site.com` |
-| ReDoS | nenhuma regex tem repetição ambígua; uma linha hostil de 64 KB é analisada em milissegundos |
+| ReDoS e linhas hostis | nenhuma regex tem repetição ambígua; uma linha hostil de 64 KB é analisada em milissegundos; `message repeated N times` tem teto de 10 mil |
 | Arquivo do banco | permissão `600`: outros usuários da máquina não leem |
 | Agente | não segue redirecionamentos (o `urllib` repassaria a chave ao novo endereço) |
 
@@ -437,6 +442,9 @@ A própria aplicação foi atacada durante o desenvolvimento. Estas falhas foram
 | Média | Códigos de recuperação em SHA-256 puro (~49 bits) podiam ser quebrados a partir de uma cópia do banco | HMAC com a chave do servidor |
 | Baixa | Banco criado com permissão `644` | permissão `600` |
 | Baixa | Regex do banner SSH com custo quadrático | padrão linear |
+| Alta | O link de nova senha era montado com o cabeçalho `Host` do pedido: um atacante pedia a senha da vítima com `Host: site-dele` e o token ia para o domínio dele (*password reset poisoning*) | links só com `LA_PUBLIC_URL` |
+| Alta | Uma linha `message repeated 50000000 times` (120 bytes) esgotava a memória do servidor | teto de 10 mil repetições por linha |
+| Média | E-mail de convite com quebra de linha derrubava a página (erro 500) | validação do e-mail e recusa de cabeçalhos inválidos |
 
 ---
 
@@ -447,17 +455,20 @@ python3 -m unittest -v                 # analisador, agente e 2FA: sem dependên
 .venv/bin/python -m unittest -v        # tudo, inclusive a aplicação web
 ```
 
-**158 testes:**
+**194 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
-| `test_log_analyzer.py` | 42 | regex, ordem do log, contador que zera, relatório, CLI, IPv6, limite de tamanho do painel |
-| `test_web_log_analyzer.py` | 20 | assinaturas de ataque, login de formulário e de API, ferramentas, falsos positivos |
+| `test_log_analyzer.py` | 45 | regex, ordem do log, contador que zera, relatório, CLI, IPv6, virada de ano, tamanho do painel |
+| `test_web_log_analyzer.py` | 23 | assinaturas, 22 payloads disfarçados, falsos positivos, login de formulário e de API, ferramentas |
 | `test_agent.py` | 7 | linhas novas, linha incompleta, rotação, lotes, chave inválida, recusa de redirecionamento |
 | `test_totp.py` | 7 | vetores oficiais do RFC 6238, reuso de código, códigos de recuperação |
 | `test_webapp.py` | 25 | cadastro, 2FA, login, upload, API do agente, cabeçalhos de segurança |
-| `test_security.py` | 36 | isolamento entre organizações, papéis, convites, sessões, ReDoS, migração do banco |
-| `test_triage.py` | 21 | criação dos alertas, fluxo de triagem, reabertura, filtros, permissões |
+| `test_security.py` | 37 | isolamento entre organizações, papéis, convites, sessões, ReDoS, segredo cifrado, migração do banco |
+| `test_triage.py` | 22 | criação e agrupamento dos alertas, fluxo de triagem, reabertura, filtros, permissões |
+| `test_analysis_cache.py` | 5 | cache da análise, análise em segundo plano |
+| `test_email.py` | 13 | nova senha por e-mail, convite, avisos, SMTP com STARTTLS |
+| `test_qa_regressions.py` | 10 | um teste para cada defeito achado na rodada de QA |
 
 Alguns que contam a história do projeto:
 
@@ -467,6 +478,20 @@ Alguns que contam a história do projeto:
 - `test_analyst_cannot_change_apps`: o analista SOC recebe 403 e nada muda no banco.
 - `test_html_escapes_attacker_controlled_text`: um usuário chamado `</script><script>...` no log não executa código no painel.
 - `test_resolved_alert_reopens_when_attack_returns`: o ciclo de vida da triagem.
+
+### Qualidade (QA)
+
+Além dos testes, o projeto passou por uma rodada de QA:
+
+| Verificação | Resultado |
+|---|---|
+| Cobertura dos testes (`coverage`, com ramos) | 88% |
+| Análise estática (`ruff`) | nenhum erro |
+| Segurança do código (`bandit`) | nenhum achado de gravidade alta; os avisos de SQL foram conferidos um a um (valores sempre como parâmetros) |
+| Dependências (`pip-audit`) | nenhuma vulnerabilidade conhecida |
+| Teste de carga | 8 agentes enviando ao mesmo tempo: ~160 mil linhas/s, zero erros; análise em segundo plano em dia em ~13 s |
+| Painel com 200 mil linhas | 0,2 s para abrir (com cache), contra ~1,9 s antes |
+| Testes exploratórios | 10 defeitos achados e corrigidos: 9 com teste automático em `test_qa_regressions.py` e 1 de interface conferido no navegador; mais um teste instável (dependia da virada dos 30 s do 2FA) corrigido |
 
 ### Logs de exemplo
 
@@ -517,10 +542,12 @@ webapp/
   alerts.py               triagem: fila, status, responsável, notas e histórico
   analysis.py             análise das linhas guardadas e sincronização dos alertas
   security.py             CSRF, CSP, limites de tentativa, sessões, permissões
+  mailer.py               e-mail por SMTP: nova senha, convite, avisos
+  crypto.py               cifra do segredo do 2FA no banco
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    158 testes (unittest)
+tests/                    194 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 ```
@@ -547,7 +574,11 @@ Coloque o nginx na frente, com certificado do Let's Encrypt.
 
 | Variável | Para quê |
 |---|---|
-| `LA_SECRET_KEY` | chave das sessões e dos códigos de recuperação; sem ela, uma é gerada em `instance/secret_key`. Trocar a chave invalida sessões e códigos |
+| `LA_SECRET_KEY` | chave das sessões, dos códigos de recuperação e da cifra do 2FA; sem ela, uma é gerada em `instance/secret_key`. **Guarde-a**: sem ela ninguém entra |
+| `LA_OLD_SECRET_KEYS` | chaves antigas, separadas por vírgula, para trocar a `LA_SECRET_KEY` sem derrubar ninguém: na inicialização tudo é recifrado com a nova |
+| `LA_PUBLIC_URL` | endereço público (ex.: `https://logs.exemplo.com`), usado nos links dos e-mails. **Obrigatório com SMTP** |
+| `LA_SMTP_HOST`, `LA_SMTP_PORT`, `LA_SMTP_USER`, `LA_SMTP_PASSWORD`, `LA_SMTP_FROM` | envio de e-mail (587 com STARTTLS ou 465 com TLS) |
+| `LA_MAIL_CONSOLE=1` | em desenvolvimento, mostra os e-mails no terminal em vez de enviar |
 | `LA_DATABASE` | caminho do banco (padrão: `instance/log_analyzer.db`) |
 | `LA_HTTPS=1` | cookie `Secure` e HSTS |
 | `LA_BEHIND_PROXY=1` | confia no `X-Forwarded-For` do nginx para saber o IP real (necessário para o limite de tentativas) |
@@ -557,26 +588,33 @@ O GitHub Pages só hospeda os painéis estáticos. A aplicação web precisa de 
 
 ---
 
-## Limitações conhecidas
+## Limitações resolvidas
 
-- **A detecção é por assinaturas e heurísticas:** um atacante cuidadoso pode disfarçar o payload, e um texto inocente pode parecer ataque. A triagem existe para isso: o analista confirma ou marca como falso positivo.
-- **O formato clássico do syslog não tem ano.** Logs que atravessam a virada do ano podem ter intervalos calculados errado.
-- **A análise é refeita a cada abertura do painel.** Com 200 mil linhas por aplicação, isso leva alguns segundos.
-- **Não há envio de e-mail.** O link de convite é copiado e enviado pelo administrador, e não existe recuperação de senha por e-mail.
-- **O segredo do 2FA fica em texto no banco.** Quem tiver o banco *e* a senha de alguém consegue entrar; criptografá-lo exigiria uma biblioteca a mais.
-- **Varreduras geram muitos alertas de gravidade baixa** num servidor exposto à internet.
-- **O SQLite atende bem equipes pequenas;** para muitos servidores enviando logs ao mesmo tempo, o próximo passo é PostgreSQL.
+| Limitação | Como foi resolvida |
+|---|---|
+| Payloads disfarçados passavam pela detecção | normalização antes da comparação e mais assinaturas (SSTI, `pg_sleep`, `extractvalue`, LFI com `php://`...), com 22 casos de evasão nos testes |
+| O syslog clássico não tem ano: a virada de 31/12 para 01/01 gerava intervalos negativos | o ano é deduzido pela ordem do próprio log |
+| A análise era refeita a cada abertura do painel | cache por versão dos logs e análise em segundo plano quando o agente envia linhas: de ~1,9 s para 0,2 s com 200 mil linhas |
+| Não havia e-mail | SMTP para nova senha, convites e avisos de troca de senha |
+| O segredo do 2FA ficava em texto no banco | cifrado com Fernet e chave derivada da chave do servidor, com troca de chave sem derrubar ninguém |
+| Varreduras enchiam a fila com um alerta por IP | as de gravidade baixa viram um alerta só por aplicação, com a lista de IPs |
+| Capacidade do SQLite desconhecida | medida: ~160 mil linhas/s com 8 agentes ao mesmo tempo, sem erros (modo WAL com `synchronous=NORMAL`) |
+
+O que continua valendo saber:
+
+- **Detecção por assinaturas** nunca pega tudo: um ataque realmente novo pode passar, e um texto inocente pode parecer ataque. A triagem existe para isso: o analista confirma ou marca como falso positivo.
+- **O SQLite** aguenta bem dezenas de servidores; para centenas enviando ao mesmo tempo, o próximo passo é PostgreSQL.
+- **Perder a `LA_SECRET_KEY` tranca todo mundo fora,** porque ela também decifra o 2FA. Faça backup dela junto com o banco.
 
 ---
 
 ## Próximos passos
 
 - [ ] Notificação por e-mail ou Telegram quando surgir um alerta crítico
-- [ ] Fechar sozinhos (ou agrupar) os alertas de gravidade baixa
 - [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas
 - [ ] Falhas em janela de tempo: 5 falhas em 1 minuto pesam mais que 5 em um dia
-- [ ] Análise em segundo plano para logs grandes
-- [ ] Recuperação de senha e convites por e-mail; passkeys (WebAuthn) como alternativa ao código
+- [ ] Testes de interface no navegador (Playwright) e GitHub Actions rodando tudo a cada envio
+- [ ] Passkeys (WebAuthn) como alternativa ao código de 6 dígitos
 - [ ] Mandar só o resumo agregado (nunca o log cru) para um LLM explicar o incidente em português
 
 ---
