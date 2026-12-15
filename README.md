@@ -2,7 +2,7 @@
 
 **Detector de ataques em logs SSH e web, com painel, triagem de alertas para SOC e login seguro.**
 
-![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
@@ -470,7 +470,7 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.9, 3.12 e 3.13 | os 194 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 194 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas |
 
 **194 testes:**

@@ -1,6 +1,6 @@
 # Roda a cada envio e a cada pull request:
 #   1. o analisador sem nenhuma dependência instalada (a promessa do README)
-#   2. todos os testes, com análise estática e piso de cobertura, em 3 versões do Python
+#   2. todos os testes, com análise estática e piso de cobertura, em 4 versões do Python
 #   3. segurança: bandit no código e pip-audit nas bibliotecas
 name: Testes
 
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]   # versões com suporte oficial
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

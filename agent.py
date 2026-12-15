@@ -2,7 +2,7 @@
 """
 agent.py - envia as linhas novas de um log para o Log Analyzer.
 
-Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.8+).
+Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+).
 
     export LA_CHAVE="la_..."    # chave da aplicação, mostrada uma vez no painel
     python3 agent.py --servidor https://seu-log-analyzer --arquivo /var/log/auth.log
