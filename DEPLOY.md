@@ -55,14 +55,31 @@ Em um ou dois minutos o site abre em `https://logs.seudominio.com.br`, com certi
 
 **Guarde o `.env` fora do servidor** (num gerenciador de senhas, por exemplo). A `LA_SECRET_KEY` cifra o 2FA de todo mundo: perdê-la tranca todos para fora.
 
-### 5. Sua conta e o cadastro fechado
+Ao iniciar, o site **confere a própria configuração** (`LA_PRODUCAO=1`, ligado no `docker-compose.yml`). Se algo deixaria o site inseguro, ele não sobe e `docker compose logs app` lista o que falta:
 
-1. Abra o site, crie sua conta e ligue o 2FA.
-2. No `.env`, mude para `LA_ALLOW_SIGNUP=0` e rode `docker compose up -d`.
+- `LA_SECRET_KEY` curta ou ausente;
+- HTTPS desligado;
+- `LA_PUBLIC_URL` sem `https://`;
+- e-mails escritos no log (`LA_MAIL_CONSOLE`);
+- modo debug.
 
-A partir daí ninguém se cadastra sozinho. Só quem recebe um convite cria conta, e só com o e-mail convidado.
+O que só reduz a proteção vira aviso no log: cadastro aberto, sem e-mail, sem `LA_PING_URL`.
 
-### 6. Um amigo por organização
+### 5. Sua conta
+
+Abra o site, crie sua conta e ligue o 2FA. Com o padrão `LA_ALLOW_SIGNUP=primeira`, **só a primeira conta se cadastra sozinha**. Depois disso, só quem recebe um convite cria conta, e só com o e-mail convidado. Não há nada para lembrar de fechar.
+
+### 6. Quem avisa se o próprio Log Analyzer cair
+
+O Log Analyzer avisa sobre os servidores dos outros, mas não tem como avisar que ele mesmo caiu. Para isso:
+
+1. Crie uma conta grátis no [Healthchecks.io](https://healthchecks.io).
+2. Crie um *check* com período de 5 minutos e cole o endereço de ping em `LA_PING_URL` no `.env`.
+3. Rode `docker compose up -d`.
+
+O site avisa o Healthchecks a cada 5 minutos, depois de conferir o banco e os avisos. Se o sinal parar (VPS fora do ar, processo travado), o Healthchecks avisa você por e-mail ou Telegram.
+
+### 7. Um amigo por organização
 
 Para cada amigo:
 
@@ -115,13 +132,29 @@ Vários alertas juntos viram **uma** mensagem, no máximo a cada 5 minutos. Se a
 ## Backup
 
 ```bash
-sh deploy/backup.sh                                    # cria backups/log-analyzer-AAAA-MM-DD-HHMM.db
-sh deploy/restaurar.sh backups/log-analyzer-....db      # pede confirmação antes de trocar os dados
+sh deploy/backup.sh                                       # cria, confere e copia para fora da VPS
+sh deploy/restaurar.sh backups/log-analyzer-....labk       # confere o backup e pede confirmação
 ```
 
-- O backup é feito com o site no ar, fica só para o dono do arquivo (`600`), e os de mais de 14 dias são apagados.
-- **Todo dia às 3 h:** `crontab -e` e adicione `0 3 * * * cd /caminho/log-analyzer && sh deploy/backup.sh`.
-- **Copie os backups para fora da VPS** (outro computador, um bucket), junto com o `.env`. Sem a `LA_SECRET_KEY`, um backup não serve para entrar.
+**O que o `backup.sh` faz:**
+
+1. Tira um retrato consistente do banco, com o site no ar.
+2. **Cifra o retrato** com a `LA_SECRET_KEY`. O formato é AES-256-GCM em blocos numerados, e alterar, cortar ou trocar blocos de lugar é percebido.
+3. **Decifra de novo e confere** o banco (`integrity_check` e contagens) antes de dar o backup como feito.
+4. **Copia para fora da VPS**, conforme `LA_BACKUP_DESTINO` no `.env`:
+   - uma pasta ou disco montado (`/mnt/disco/backups`);
+   - outro computador (`usuario@maquina:/backups`, por scp com chave SSH);
+   - um bucket (`rclone:remoto:pasta`, com o [rclone](https://rclone.org) configurado).
+5. Avisa o `LA_PING_URL_BACKUP` (outro check do Healthchecks.io). Se o backup parar de rodar, você fica sabendo.
+6. Apaga os backups locais de mais de 14 dias.
+
+**Por que dá para guardar em qualquer lugar:** o backup cifrado não mostra nada para quem o pega.
+
+**Por que guardar o `.env` em outro lugar:** com a `LA_SECRET_KEY` o backup é lido e o 2FA funciona. Ponha o `.env` num gerenciador de senhas, não junto com os backups.
+
+**A restauração** decifra e confere o backup inteiro antes de mexer em qualquer coisa. Um arquivo alterado ou incompleto é recusado sem mudar nada, e o site volta sozinho mesmo se algo falhar.
+
+**Todo dia às 3 h:** `crontab -e` e adicione `0 3 * * * cd /caminho/log-analyzer && sh deploy/backup.sh`.
 
 ---
 
@@ -142,7 +175,7 @@ O banco é atualizado sozinho na inicialização (migrações numeradas), sem pe
 | Risco | Proteção |
 |---|---|
 | Um amigo ver os dados de outro | uma organização por amigo; toda consulta confere a participação; quem não é membro recebe 404 |
-| Alguém de fora criar conta | cadastro fechado (`LA_ALLOW_SIGNUP=0`): só por convite, com o e-mail convidado |
+| Alguém de fora criar conta | só a primeira conta se cadastra sozinha; depois, só por convite, com o e-mail convidado |
 | Senha roubada | 2FA obrigatório; limite de tentativas; sessões que expiram e podem ser encerradas |
 | Invasor apagar os rastros no servidor do amigo | as linhas já enviadas ficam aqui; log zerado ou apagado gera alerta e aviso |
 | Invasor desligar o agente | sem sinal por 30 min vira alerta e aviso |
@@ -150,7 +183,9 @@ O banco é atualizado sozinho na inicialização (migrações numeradas), sem pe
 | Chave do agente vazar | ela só envia linhas, não lê nada (mas permitiria mandar linhas falsas): gere outra na página da aplicação |
 | Tráfego interceptado | HTTPS com certificado renovado sozinho; HSTS; o agente recusa redirecionamentos |
 | Contêiner comprometido | sem root, sistema de arquivos só leitura, sem capacidades extras; só o Caddy fica exposto |
-| Perder tudo | backup diário com `deploy/backup.sh`, guardado fora da VPS |
+| Perder tudo | backup diário cifrado e conferido, copiado para fora da VPS |
+| O próprio Log Analyzer cair | sinal a cada 5 min para o Healthchecks.io, que avisa se parar; outro sinal para o backup |
+| Subir com configuração insegura | o site confere a configuração ao iniciar e recusa subir |
 
 **Dados pessoais:** logs têm IPs e nomes de usuário. Combine com cada amigo o que será monitorado. Cada aplicação guarda só as 200 mil linhas mais recentes, e **Apagar as linhas recebidas** limpa tudo na hora.
 

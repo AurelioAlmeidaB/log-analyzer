@@ -11,6 +11,9 @@ Variáveis de ambiente (todas opcionais):
     LA_HTTPS=1        marque quando estiver atrás de HTTPS: cookie Secure + HSTS
     LA_BEHIND_PROXY=1 atrás de nginx/proxy: confia em X-Forwarded-For para o IP real
     LA_ALLOW_SIGNUP=0 fecha o cadastro aberto: só entra quem recebeu convite
+                      (primeira: só a primeira conta se cadastra sozinha; padrão em produção)
+    LA_PRODUCAO=1     confere a configuração ao iniciar e recusa subir se estiver insegura
+    LA_PING_URL       endereço avisado a cada 5 min (ex.: Healthchecks.io): se parar, ele avisa você
     LA_FUSO           fuso dos horários nos avisos (padrão: America/Sao_Paulo)
 """
 
@@ -52,8 +55,11 @@ def create_app(config: dict | None = None) -> Flask:
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("LA_HTTPS") == "1",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
-        ALLOW_SIGNUP=os.environ.get("LA_ALLOW_SIGNUP", "1") == "1",
+        PRODUCTION=os.environ.get("LA_PRODUCAO") == "1",
+        PING_URL=os.environ.get("LA_PING_URL", ""),
     )
+    signup = os.environ.get("LA_ALLOW_SIGNUP", "primeira" if app.config["PRODUCTION"] else "1")
+    app.config["ALLOW_SIGNUP"] = "primeira" if signup == "primeira" else signup == "1"
     if config:
         app.config.update(config)
     # Análise em segundo plano quando o agente envia linhas; nos testes, tudo síncrono.
@@ -62,7 +68,10 @@ def create_app(config: dict | None = None) -> Flask:
     if not app.config.get("SECRET_KEY_FALLBACKS"):
         app.config["SECRET_KEY_FALLBACKS"] = old_keys          # sessões e segredos com a chave antiga
     if not app.config.get("SECRET_KEY"):
-        app.config["SECRET_KEY"] = os.environ.get("LA_SECRET_KEY") or _load_or_create_secret(app.instance_path)
+        app.config["SECRET_KEY"] = os.environ.get("LA_SECRET_KEY")
+    if not app.config.get("SECRET_KEY"):
+        app.config["SECRET_KEY"] = _load_or_create_secret(app.instance_path)
+        app.config["SECRET_KEY_GENERATED"] = True
 
     if os.environ.get("LA_BEHIND_PROXY") == "1":
         from werkzeug.middleware.proxy_fix import ProxyFix
@@ -72,6 +81,9 @@ def create_app(config: dict | None = None) -> Flask:
     from . import alerts, auth, db, mailer, monitor, notify, security, team
 
     mailer.init_app(app)
+    from . import checks
+
+    checks.enforce(app)                  # produção insegura não sobe
     app.jinja_env.globals["mail_available"] = mailer.available
     db.init_app(app)
     from . import crypto

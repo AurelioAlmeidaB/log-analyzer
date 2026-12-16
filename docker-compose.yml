@@ -17,6 +17,7 @@ services:
       LA_DATABASE: /data/log_analyzer.db
       LA_HTTPS: "1"
       LA_BEHIND_PROXY: "1"
+      LA_PRODUCAO: "1"            # confere a configuração e recusa subir se estiver insegura
     volumes:
       - dados:/data
     # O contêiner não grava fora do volume e não ganha privilégios.

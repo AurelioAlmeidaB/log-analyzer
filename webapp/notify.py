@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import threading
 import time
+import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -54,6 +55,7 @@ TICK = 30                     # o verificador roda a cada 30 s (ou na hora, quan
 MAX_ITEMS = 10                # alertas detalhados por mensagem; o resto vira "e mais N"
 LOG_KEEP = 200                # entregas guardadas por organização
 TEST_LIMIT = 5                # testes por organização a cada 10 min
+PING_EVERY = 300              # sinal de vida do próprio Log Analyzer (LA_PING_URL) a cada 5 min
 
 
 # --- Configuração ----------------------------------------------------------------------------
@@ -348,6 +350,30 @@ def run_once(now: float | None = None) -> None:
     now = now or time.time()
     check_silence(now)
     send_pending(now)
+    ping(now)
+
+
+_last_ping = 0.0
+
+
+def ping(now: float | None = None) -> bool:
+    """Avisa o serviço externo (ex.: Healthchecks.io) que o site, o banco e os avisos funcionam.
+
+    Se o sinal parar (servidor fora do ar, processo travado), é o serviço externo que avisa
+    você: o Log Analyzer não tem como avisar que ele mesmo caiu.
+    """
+    global _last_ping
+    url = current_app.config.get("PING_URL")
+    now = now or time.time()
+    if not url or not url.startswith(("https://", "http://")) or now - _last_ping < PING_EVERY:
+        return False
+    _last_ping = now
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:   # noqa: S310 - endereço do administrador
+            return 200 <= response.status < 300
+    except OSError as err:
+        current_app.logger.warning("LA_PING_URL não respondeu: %s", err)
+        return False
 
 
 # --- Verificador em segundo plano ---------------------------------------------------------------

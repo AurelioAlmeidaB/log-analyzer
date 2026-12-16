@@ -151,15 +151,24 @@ def _invite_in(next_url: str | None):
         (token_hash(next_url[len("/convite/"):]), time.time())).fetchone()
 
 
+def signup_unrestricted() -> bool:
+    """Cadastro sem convite? LA_ALLOW_SIGNUP=primeira libera só enquanto não há nenhuma conta."""
+    mode = current_app.config["ALLOW_SIGNUP"]
+    if mode == "primeira":
+        return get_db().execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+    return bool(mode)
+
+
 def signup_open(next_url: str | None) -> bool:
-    return current_app.config["ALLOW_SIGNUP"] or _invite_in(next_url) is not None
+    return signup_unrestricted() or _invite_in(next_url) is not None
 
 
 @bp.route("/cadastro", methods=["GET", "POST"])
 def register():
     next_url = safe_next(request.values.get("next"))
-    invite = None if current_app.config["ALLOW_SIGNUP"] else _invite_in(next_url)
-    if not current_app.config["ALLOW_SIGNUP"] and invite is None:
+    unrestricted = signup_unrestricted()
+    invite = None if unrestricted else _invite_in(next_url)
+    if not unrestricted and invite is None:
         abort(404)
     if session.get("uid"):
         return redirect(url_for("monitor.index"))
