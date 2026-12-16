@@ -6,7 +6,7 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![230 testes](https://img.shields.io/badge/testes-230-2ea44f)
+![286 testes](https://img.shields.io/badge/testes-286-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
@@ -173,8 +173,10 @@ Uma contagem simples não distingue os dois casos; só a ordem distingue. E o co
 | Ataque | Como é reconhecido | Gravidade |
 |---|---|:---:|
 | Login aceito depois de brute force | login aceito após ≥ 5 falhas **seguidas** do mesmo IP | crítica |
-| Brute force | IP com ≥ 5 falhas | alta |
+| Atacante mexeu em contas depois de entrar | depois da invasão: conta criada, posta no `sudo`, senha trocada, ou a conta invadida virou root | crítica |
+| Brute force | IP com ≥ 5 falhas **em 1 hora**, ou ≥ 20 no total (pega o atacante lento sem acusar quem erra a senha uma vez por dia) | alta |
 | Várias contas testadas | ≥ 3 usuários diferentes, inclusive contas que nem existem | média |
+| Conta criada ou com acesso de administrador | `useradd`, `usermod`/`gpasswd` no `sudo` sem invasão antes: a equipe confirma quem fez | média |
 | Varredura da porta 22 | conexões que fecham sem completar o handshake SSH | baixa |
 
 Formatos aceitos: data clássica do syslog (`Nov 22 02:47:03`) e RFC 3339 (`2026-11-22T02:47:03.123-03:00`, padrão do Ubuntu 24.04), `sshd` e `sshd-session` (OpenSSH 9.8+), IPv4 e IPv6, e as linhas agrupadas pelo rsyslog (`message repeated 5 times: [...]`), que contam como 5 tentativas.
@@ -414,6 +416,7 @@ stateDiagram-v2
   - o histórico completo: quem assumiu, quem mudou o status e as notas.
 - **Filas por status**, com filtros de gravidade, aplicação e "só os meus", ordenadas da mais grave para a menos grave.
 - **No painel de ataques,** cada IP mostra o status da triagem e leva ao alerta.
+- **Botnet não enche a fila:** um ataque não crítico vindo de mais de 100 IPs vira um alerta só, com a lista dos IPs. Invasões (crítico) continuam uma por IP.
 
 ### Avisos imediatos
 
@@ -441,6 +444,32 @@ flowchart LR
 - **Entrega conferida:** cada envio fica em *Entregas recentes*; se todos os canais falham, o aviso continua pendente e é tentado de novo, e a falha aparece em destaque.
 - **Arquivo enviado à mão não avisa:** quem enviou já está vendo o resultado.
 - **Telegram:** cada organização usa o próprio bot (@BotFather). O token fica cifrado no banco e não volta para a tela. A mensagem leva o nome da aplicação, o ataque e o IP, nunca linhas do log.
+
+### Investigar um incidente
+
+Quando um amigo é atacado, o que estava no log precisa continuar valendo como prova.
+
+- **Selo de integridade:**
+  - **O selo:** cada linha recebida leva um HMAC-SHA256 encadeado com o da linha anterior, com uma chave que só o servidor tem.
+  - **O que ele pega:** alterar, apagar ou inserir uma linha direto no banco quebra a cadeia. O começo, o fim e a quantidade de linhas também são assinados.
+  - **A conferência:** roda sozinha uma vez por dia e na hora, pelo botão **Conferir agora**. Se a cadeia quebrar, abre o alerta crítico *Log adulterado* e avisa a equipe.
+- **Pacote de evidências** (botão no alerta): um `.zip` com
+  - o alerta e o histórico completo da triagem;
+  - as linhas daquele IP, com o selo de cada uma;
+  - a conferência da cadeia;
+  - um `SHA256SUMS` dos arquivos.
+
+  O hash do pacote fica no registro de atividade, para provar depois qual pacote saiu e quando.
+- **Tudo de um IP:** uma página com os alertas e as linhas daquele IP em todas as aplicações da organização, na ordem em que chegaram.
+- **Bloquear:** comandos prontos para `ufw`, `iptables`/`ip6tables`, `fail2ban` e nginx. O IP vem do log, que o atacante escreve, então só entra no comando depois de validado.
+
+### Dados da organização (LGPD)
+
+Logs têm dados pessoais (IPs, nomes de usuário). Na página **Equipe**:
+
+- **Retenção:** escolha 30 dias, 90 dias, 180 dias, 1 ano ou sem prazo. As linhas mais antigas saem sozinhas, de hora em hora, e o selo continua fechando.
+- **Baixar todos os dados:** um `.zip` com membros, aplicações, alertas, histórico, atividade e logs, sem chaves, senhas ou tokens.
+- **Excluir a organização:** pede o nome e a senha e apaga tudo em cascata. As contas dos membros continuam.
 
 ---
 
@@ -471,6 +500,9 @@ Uma ferramenta de segurança precisa ser segura. Proteções implementadas:
 | Token do Telegram | cifrado no banco como o segredo do 2FA (e recifrado na troca de chave); validado antes de entrar na URL, que é fixa: não dá para fazer o servidor acessar outro endereço (SSRF) |
 | Comandos de instalação | o endereço vem de `LA_PUBLIC_URL`, não do cabeçalho `Host`, e o nome da aplicação não entra no serviço: nada que outra pessoa digitou vira comando de root |
 | Integridade do monitoramento | agente parado e log zerado ou apagado viram alerta e aviso; as linhas já enviadas ficam fora do servidor monitorado |
+| Integridade dos logs | selo HMAC encadeado em cada linha, com começo, fim e contagem assinados; conferência diária; linha sem selo nunca é selada depois (seria adulteração) |
+| Backup | cifrado com AES-256-GCM em blocos numerados (alterar, cortar ou reordenar é percebido), conferido depois de criar e antes de restaurar |
+| Produção | o site confere a própria configuração ao iniciar e recusa subir inseguro; só a primeira conta se cadastra sem convite |
 | Contêiner | sem root, sistema de arquivos só leitura, sem capacidades extras, `no-new-privileges`; só o Caddy (HTTPS) fica exposto |
 
 ### Revisão de segurança
@@ -515,11 +547,11 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 230 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 286 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**230 testes:**
+**286 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -529,10 +561,14 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_totp.py` | 7 | vetores oficiais do RFC 6238, reuso de código, códigos de recuperação |
 | `test_webapp.py` | 25 | cadastro, 2FA, login, upload, API do agente, cabeçalhos de segurança |
 | `test_security.py` | 37 | isolamento entre organizações, papéis, convites, sessões, ReDoS, segredo cifrado, migração do banco |
-| `test_triage.py` | 22 | criação e agrupamento dos alertas, fluxo de triagem, reabertura, filtros, permissões |
+| `test_triage.py` | 23 | criação e agrupamento dos alertas, botnet num alerta só, fluxo de triagem, reabertura, filtros, permissões |
 | `test_analysis_cache.py` | 5 | cache da análise, análise em segundo plano |
 | `test_email.py` | 13 | nova senha por e-mail, convite, avisos, SMTP com STARTTLS |
 | `test_qa_regressions.py` | 10 | um teste para cada defeito achado na rodada de QA |
+| `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
+| `test_evidence.py` | 21 | selo de integridade contra cada tipo de adulteração, pacote de evidências, linha do tempo de um IP, bloqueio |
+| `test_operations.py` | 17 | autoverificação de produção, backup cifrado (adulterado, cortado, chave errada), sinal externo, e-mail sem revelar contas |
+| `test_privacy.py` | 7 | retenção com o selo fechando, exportação sem segredos, exclusão da organização |
 | `test_notify.py` | 32 | avisos por e-mail e Telegram (cliente contra um servidor falso), gravidade mínima, resumo e intervalo, nova tentativa, agente parado e de volta, log apagado, permissões, cadastro só por convite, uma organização por cliente |
 
 Alguns que contam a história do projeto:
@@ -551,7 +587,7 @@ Além dos testes, o projeto passou por uma rodada de QA:
 
 | Verificação | Resultado |
 |---|---|
-| Cobertura dos testes (`coverage`, com ramos) | 89% |
+| Cobertura dos testes (`coverage`, com ramos) | 90% |
 | Análise estática (`ruff`) | nenhum erro |
 | Segurança do código (`bandit`) | nenhum achado de gravidade alta; os avisos de SQL foram conferidos um a um (valores sempre como parâmetros) |
 | Dependências (`pip-audit`) | nenhuma vulnerabilidade conhecida |
@@ -612,6 +648,11 @@ webapp/
   alerts.py               triagem: fila, status, responsável, notas e histórico
   notify.py               avisos por e-mail e Telegram, agente parado, log apagado
   telegram.py             envio pelo bot do Telegram (só biblioteca padrão)
+  integrity.py            selo de integridade encadeado das linhas recebidas
+  evidence.py             pacote de evidências, tudo de um IP, comandos de bloqueio
+  privacy.py              retenção, exportação e exclusão dos dados da organização
+  backup.py               backup cifrado: criar, conferir e restaurar
+  checks.py               autoverificação da configuração de produção
   analysis.py             análise das linhas guardadas e sincronização dos alertas
   security.py             CSRF, CSP, limites de tentativa, sessões, permissões
   mailer.py               e-mail por SMTP: nova senha, convite, avisos
@@ -619,7 +660,7 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    230 testes (unittest)
+tests/                    286 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 Dockerfile                imagem de produção: gunicorn, sem root
@@ -662,7 +703,10 @@ O que a configuração de produção já faz:
 | Contêiner do site | gunicorn sem root, sistema de arquivos só leitura, sem capacidades extras, `no-new-privileges`, verificação de saúde em `/saude` |
 | Rede | só o Caddy publica portas; o site não fica exposto direto |
 | IP real | o site confia no `X-Forwarded-For` do Caddy, e o Caddy descarta o que o cliente manda nesse cabeçalho |
-| Configuração obrigatória | sem `LA_DOMINIO` ou `LA_SECRET_KEY` no `.env`, o `docker compose` nem sobe |
+| Configuração obrigatória | sem `LA_DOMINIO` ou `LA_SECRET_KEY` no `.env`, o `docker compose` nem sobe; com eles, o site ainda confere HTTPS, tamanho da chave, debug e e-mails no log, e recusa subir inseguro |
+| Cadastro | só a primeira conta se cadastra sozinha (`LA_ALLOW_SIGNUP=primeira`); depois, só por convite |
+| Backup | `deploy/backup.sh`: cifrado, conferido e copiado para fora da VPS (pasta, scp ou rclone) |
+| Se o próprio site cair | sinal a cada 5 min para o Healthchecks.io (`LA_PING_URL`), que avisa você se parar |
 
 | Variável | Para quê |
 |---|---|
@@ -674,7 +718,10 @@ O que a configuração de produção já faz:
 | `LA_DATABASE` | caminho do banco (padrão: `instance/log_analyzer.db`) |
 | `LA_HTTPS=1` | cookie `Secure` e HSTS |
 | `LA_BEHIND_PROXY=1` | confia no `X-Forwarded-For` do proxy (Caddy, nginx) para saber o IP real (necessário para o limite de tentativas) |
-| `LA_ALLOW_SIGNUP=0` | fecha o cadastro aberto: só quem recebe convite cria conta, e só com o e-mail convidado |
+| `LA_ALLOW_SIGNUP` | `primeira` (padrão em produção): só a primeira conta sem convite; `0`: só por convite; `1`: aberto |
+| `LA_PRODUCAO=1` | confere a configuração ao iniciar e recusa subir se estiver insegura (ligado no Docker) |
+| `LA_PING_URL` | endereço do Healthchecks.io avisado a cada 5 min |
+| `LA_BACKUP_DESTINO`, `LA_PING_URL_BACKUP` | só no `deploy/backup.sh`: para onde copiar o backup e quem avisar que ele rodou |
 | `LA_FUSO` | fuso dos horários nos avisos (padrão: `America/Sao_Paulo`) |
 | `LA_DOMINIO` | só no Docker: o domínio do site; o Caddy tira o certificado e o `LA_PUBLIC_URL` é montado a partir dele |
 
@@ -692,7 +739,12 @@ O GitHub Pages só hospeda os painéis estáticos. A aplicação web precisa de 
 | Não havia e-mail | SMTP para nova senha, convites e avisos de troca de senha |
 | Um ataque à noite só era visto quando alguém abria a fila | avisos imediatos por e-mail e Telegram, em um resumo a cada 5 min no máximo |
 | Um invasor podia desligar o agente ou apagar o log sem ninguém notar | sinal de vida do agente, detecção de log zerado ou apagado, e alertas de integridade com aviso |
-| Cadastro aberto para qualquer pessoa na internet | cadastro só por convite (`LA_ALLOW_SIGNUP=0`) e uma organização por cliente |
+| Cadastro aberto para qualquer pessoa na internet | só a primeira conta sem convite, e uma organização por cliente |
+| Ninguém provava que o log não foi mexido | selo de integridade encadeado, conferência diária e pacote de evidências com hash |
+| Backup sem cifra e sem conferência, só na VPS | backup cifrado e conferido, copiado para fora da VPS, com aviso se parar de rodar |
+| Quem errava a senha uma vez por dia virava "brute force" numa semana de log | brute force pela janela de 1 hora, ou 4x o limite no total |
+| Não se via o que o invasor fez depois de entrar | conta criada, sudo, senha trocada e root depois da invasão viram alerta crítico |
+| Uma botnet de 60 mil IPs gerava uma página de 57 MB e milhares de alertas | painel com os 300 IPs mais graves (4,6 MB) e um alerta só para ataques não críticos de muitos IPs |
 | Produção exigia montar nginx, certificado e serviço à mão | Docker com Caddy (HTTPS automático), backup e restauração testados |
 | O segredo do 2FA ficava em texto no banco | cifrado com Fernet e chave derivada da chave do servidor, com troca de chave sem derrubar ninguém |
 | Varreduras enchiam a fila com um alerta por IP | as de gravidade baixa viram um alerta só por aplicação, com a lista de IPs |
@@ -708,13 +760,11 @@ O que continua valendo saber:
 
 ## Próximos passos
 
-- [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas
-- [ ] Falhas em janela de tempo: 5 falhas em 1 minuto pesam mais que 5 em um dia
 - [ ] Testes de interface no navegador (Playwright) na integração contínua
 - [ ] Passkeys (WebAuthn) como alternativa ao código de 6 dígitos
+- [ ] Mais tipos de log: `journald` direto, banco de dados (MySQL/PostgreSQL), painel do WordPress
+- [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas
 - [ ] Mandar só o resumo agregado (nunca o log cru) para um LLM explicar o incidente em português
-- [ ] Pacote de evidências do incidente com hash das linhas (cadeia de custódia)
-- [ ] Retenção configurável por organização e exportação dos dados (LGPD)
 
 ---
 

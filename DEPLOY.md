@@ -170,6 +170,24 @@ O banco é atualizado sozinho na inicialização (migrações numeradas), sem pe
 
 ---
 
+## Se um amigo for atacado
+
+1. **O aviso chega** por e-mail ou Telegram com o primeiro passo de como corrigir e o link do alerta.
+2. **No alerta, clique em Assumir** para a equipe saber que alguém está cuidando.
+3. **Baixe as evidências** (botão no alerta) antes de mexer em qualquer coisa. O pacote leva:
+   - as linhas do atacante, com o selo de cada uma;
+   - o histórico;
+   - a conferência da cadeia.
+
+   O hash do pacote fica na Atividade da organização.
+4. **Veja tudo daquele IP** (botão *Tudo deste IP*): o que ele fez em todas as aplicações do amigo.
+5. **Bloqueie e corrija:** o alerta traz os comandos de bloqueio do IP e os passos de correção.
+6. **Feche o alerta com uma nota** contando o que foi feito. Se o ataque voltar, ele reabre sozinho.
+
+Na página da aplicação, **Conferir agora** confere o selo de integridade das linhas guardadas.
+
+---
+
 ## O que está protegido
 
 | Risco | Proteção |
@@ -184,6 +202,7 @@ O banco é atualizado sozinho na inicialização (migrações numeradas), sem pe
 | Tráfego interceptado | HTTPS com certificado renovado sozinho; HSTS; o agente recusa redirecionamentos |
 | Contêiner comprometido | sem root, sistema de arquivos só leitura, sem capacidades extras; só o Caddy fica exposto |
 | Perder tudo | backup diário cifrado e conferido, copiado para fora da VPS |
+| Alguém mexer no log guardado | selo de integridade encadeado em cada linha, conferido todo dia; se quebrar, alerta crítico |
 | O próprio Log Analyzer cair | sinal a cada 5 min para o Healthchecks.io, que avisa se parar; outro sinal para o backup |
 | Subir com configuração insegura | o site confere a configuração ao iniciar e recusa subir |
 
