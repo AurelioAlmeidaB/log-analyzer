@@ -105,4 +105,38 @@
     </form>
   </section>
 </div>
+
+<section class="card mt">
+  <h2>Dados da organização</h2>
+  <p class="sub field">Logs têm dados pessoais (IPs e nomes de usuário). Guarde só pelo tempo necessário.</p>
+  <div class="two field">
+    <div class="stack">
+      <form method="post" action="{{ url_for('privacy.retention') }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="retention">Apagar linhas de log com mais de</label>
+        <div class="inline-form">
+          <select id="retention" name="retention_days">
+            {% for days, label in retention_choices.items() %}<option value="{{ days }}" {% if days == retention %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <button class="btn" type="submit">Salvar</button>
+        </div>
+        <p class="hint">As linhas antigas saem sozinhas, de hora em hora, e o selo de integridade continua valendo. Os alertas e o histórico da triagem ficam.</p>
+      </form>
+      <div>
+        <a class="btn" href="{{ url_for('privacy.export') }}">Baixar todos os dados (.zip)</a>
+        <p class="hint">Membros, aplicações, alertas, histórico, atividade e as linhas de log. Sem chaves, senhas ou tokens.</p>
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('privacy.delete') }}" class="stack" data-confirm="Excluir {{ g.org.name }} com todas as aplicações, logs, alertas e o histórico? Não dá para desfazer.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <strong>Excluir a organização</strong>
+      <p class="hint">Apaga tudo de {{ g.org.name }}: aplicações, logs, alertas, convites, avisos e atividade. As contas dos membros continuam. Baixe os dados antes, se precisar.</p>
+      <label for="confirm-org">Digite o nome da organização</label>
+      <input id="confirm-org" name="confirm_name" type="text" autocomplete="off" required placeholder="{{ g.org.name }}">
+      <label for="confirm-password">Sua senha</label>
+      <input id="confirm-password" name="password" type="password" autocomplete="current-password" required>
+      <div><button class="btn danger" type="submit">Excluir organização e dados</button></div>
+    </form>
+  </div>
+</section>
 {% endblock %}

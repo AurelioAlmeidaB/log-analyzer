@@ -248,6 +248,10 @@ MIGRATIONS = {
     CREATE TABLE integrity_state (backfilled INTEGER NOT NULL);
     INSERT INTO integrity_state VALUES (0);
     """,
+    # Versão 7: retenção dos logs por organização (privacy.py). 0: sem prazo.
+    7: """
+    ALTER TABLE orgs ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 0;
+    """,
 }
 
 

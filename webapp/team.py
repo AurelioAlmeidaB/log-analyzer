@@ -58,6 +58,9 @@ AUDIT_LABELS = {
     "organizacao_criada": "criou a organização",
     "evidencias_exportadas": "baixou o pacote de evidências do alerta",
     "integridade_conferida": "conferiu o selo de integridade de",
+    "retencao_alterada": "mudou a retenção dos logs para",
+    "dados_exportados": "exportou todos os dados da organização",
+    "organizacao_excluida": "excluiu a organização",
 }
 
 
@@ -77,7 +80,11 @@ def _team_page(invite_link: str | None = None, invite_email: str | None = None, 
     invitations = get_db().execute(
         "SELECT * FROM invitations WHERE org_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY id DESC",
         (g.org["id"], time.time())).fetchall()
+    from .privacy import RETENTION_CHOICES
+
+    retention = get_db().execute("SELECT retention_days FROM orgs WHERE id = ?", (g.org["id"],)).fetchone()[0]
     return render_template("team/index.html", members=_members(), invitations=invitations, roles=ROLE_LABELS,
+                           retention=retention, retention_choices=RETENTION_CHOICES,
                            invite_link=invite_link, invite_email=invite_email, error=error,
                            invite_emailed=invite_emailed,
                            admin_count=_admin_count(g.org["id"]))

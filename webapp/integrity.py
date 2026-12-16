@@ -89,11 +89,19 @@ def trim(db, app_id: int, keep: int) -> None:
     """Apaga as linhas mais antigas além de `keep`, guardando o selo da última que saiu."""
     cut = db.execute("SELECT id, chain FROM log_lines WHERE app_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?",
                      (app_id, keep)).fetchone()
+    if cut is not None:
+        drop_through(db, app_id, cut["id"])
+
+
+def drop_through(db, app_id: int, last_id: int) -> int:
+    """Apaga as linhas mais antigas, até `last_id`, e começa a cadeia do selo da última que saiu."""
+    cut = db.execute("SELECT chain FROM log_lines WHERE id = ? AND app_id = ?", (last_id, app_id)).fetchone()
     if cut is None:
-        return
-    removed = db.execute("DELETE FROM log_lines WHERE app_id = ? AND id <= ?", (app_id, cut["id"])).rowcount
+        return 0
+    removed = db.execute("DELETE FROM log_lines WHERE app_id = ? AND id <= ?", (app_id, last_id)).rowcount
     state = _state(db, app_id)
     _save_state(db, app_id, _keys()[0], cut["chain"], state["chain_head"], state["chain_count"] - removed)
+    return removed
 
 
 def clear(db, app_id: int) -> None:

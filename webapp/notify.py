@@ -353,6 +353,9 @@ def run_once(now: float | None = None) -> None:
     check_silence(now)
     send_pending(now)
     integrity.check_due(now)          # depois dos avisos: a verificação diária não atrasa nenhum
+    from . import privacy
+
+    privacy.apply_retention(now)
     ping(now)
 
 
