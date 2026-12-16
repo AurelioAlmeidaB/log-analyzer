@@ -17,7 +17,7 @@
   {% for app, summary, status in apps %}
   <a class="card app-card" href="{{ url_for('monitor.detail', app_id=app.id) }}">
     <div class="actions">
-      <span class="tag">{{ 'SSH' if app.kind == 'ssh' else 'Web' }}</span>
+      <span class="tag">{{ {'ssh': 'SSH', 'web': 'Web', 'db': 'Banco'}[app.kind] }}</span>
       {% if summary.lines %}<span class="badge {{ summary.level }}">{{ risk[summary.level] }}</span>{% endif %}
     </div>
     <h2>{{ app.name }}</h2>

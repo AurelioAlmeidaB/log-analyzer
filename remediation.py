@@ -128,6 +128,74 @@ REMEDIATION = {
             "curl -I https://seu-site/.env     # precisa responder 403 ou 404",
         ],
     },
+    "web_webshell": {
+        "title": "Script PHP executado na pasta de uploads (webshell)",
+        "severity": "critico",
+        "why": ("A pasta de uploads só deveria ter imagens e documentos. Um .php ali que responde 200 quase sempre é "
+                "uma webshell: o atacante enviou um arquivo pelo site e agora roda comandos no servidor (MITRE T1505.003)."),
+        "steps": [
+            "Tire o site do ar (ou bloqueie o IP) antes de mexer: a webshell dá controle do servidor.",
+            "Guarde uma cópia do arquivo para investigar e apague-o da pasta de uploads.",
+            "Procure outros .php em uploads e arquivos do WordPress alterados (wp core verify-checksums).",
+            "Troque as senhas do painel, do banco e do FTP/SSH; atualize WordPress, temas e plugins.",
+            "Proíba PHP na pasta de uploads no servidor web (configuração abaixo).",
+        ],
+        "commands": [
+            "find wp-content/uploads -name '*.php*' -o -name '*.phtml' -o -name '*.phar'",
+            "wp core verify-checksums && wp plugin verify-checksums --all",
+            "# nginx, dentro do server { }:",
+            "location ~* /(?:uploads|files)/.*\\.(?:php\\d?|phtml|phar)$ { deny all; }",
+        ],
+    },
+    "web_wp_xmlrpc": {
+        "title": "Brute force pelo XML-RPC do WordPress",
+        "severity": "alto",
+        "why": ("O xmlrpc.php aceita login e, com system.multicall, testa centenas de senhas num pedido só, "
+                "passando por baixo do limite de tentativas do wp-login.php."),
+        "steps": [
+            "Se não usa o app do WordPress nem Jetpack, desligue o XML-RPC.",
+            "Ative o 2FA para todos os administradores do WordPress.",
+            "Bloqueie os IPs no firewall ou com o fail2ban (filtro wordpress).",
+        ],
+        "commands": [
+            "# nginx, dentro do server { }:",
+            "location = /xmlrpc.php { deny all; }",
+            "# ou, no WordPress (functions.php ou um plugin):",
+            "add_filter('xmlrpc_enabled', '__return_false');",
+        ],
+    },
+    "web_wp_user_enum": {
+        "title": "Descoberta de usuários do WordPress",
+        "severity": "medio",
+        "why": ("Pedidos para ?author=N ou /wp-json/wp/v2/users revelam o nome de login dos autores: é o primeiro "
+                "passo de um brute force, que depois só precisa adivinhar a senha."),
+        "steps": [
+            "Bloqueie a listagem de usuários pela API REST para quem não está logado.",
+            "Redirecione ?author=N para a página inicial.",
+            "Use nomes de login diferentes do nome mostrado nos posts e ative o 2FA.",
+        ],
+        "commands": [
+            "# nginx, dentro do server { }:",
+            "if ($args ~* \"(^|&)author=\\d+\") { return 403; }",
+            "location ~* ^/wp-json/wp/v2/users { return 403; }",
+        ],
+    },
+    "web_wp_plugin_scan": {
+        "title": "Procura por plugins e temas vulneráveis",
+        "severity": "medio",
+        "why": ("O atacante pediu o readme.txt de muitos plugins e temas para descobrir quais você usa, e em que "
+                "versão, e escolher uma falha conhecida para explorar (comum no WPScan)."),
+        "steps": [
+            "Atualize o WordPress, os plugins e os temas; ative as atualizações automáticas.",
+            "Apague plugins e temas que não usa (desativado não basta: o arquivo continua lá).",
+            "Bloqueie o acesso aos arquivos readme/changelog dos plugins.",
+        ],
+        "commands": [
+            "wp plugin list --update=available && wp plugin update --all",
+            "wp plugin delete $(wp plugin list --status=inactive --field=name)",
+            "location ~* /wp-content/(?:plugins|themes)/.*/(?:readme|changelog)\\.(?:txt|md)$ { deny all; }",
+        ],
+    },
     "web_login_compromise": {
         "title": "Login aceito depois de brute force no site",
         "severity": "critico",
@@ -233,6 +301,71 @@ REMEDIATION = {
             "O filtro nginx-botsearch do fail2ban bloqueia quem gera muitos 404.",
         ],
         "commands": [],
+    },
+    # --- Banco de dados (MySQL, MariaDB, PostgreSQL) ---------------------------------
+    "db_compromise": {
+        "title": "Login no banco aceito depois de brute force",
+        "severity": "critico",
+        "why": "A senha de uma conta do banco foi descoberta: o atacante pode ler, alterar ou apagar os dados.",
+        "steps": [
+            "Bloqueie o IP no firewall e troque na hora a senha da conta atacada.",
+            "Veja o que essa conta fez: conexões abertas agora, consultas recentes, tabelas e usuários novos.",
+            "Revogue privilégios que a conta não precisa (nada de SUPER/superuser para a aplicação).",
+            "Se houver dado pessoal envolvido, trate como incidente: avise quem precisa saber.",
+        ],
+        "commands": [
+            "-- MySQL: quem está conectado e contas existentes",
+            "SHOW PROCESSLIST; SELECT user, host FROM mysql.user;",
+            "ALTER USER 'conta'@'%' IDENTIFIED BY 'senha-nova-longa';",
+            "-- PostgreSQL",
+            "SELECT usename, client_addr, query FROM pg_stat_activity;",
+            "ALTER ROLE conta WITH PASSWORD 'senha-nova-longa';",
+        ],
+    },
+    "db_bruteforce": {
+        "title": "Brute force no banco de dados",
+        "severity": "alto",
+        "why": "Muitas senhas erradas do mesmo IP: alguém está tentando adivinhar a senha do banco.",
+        "steps": [
+            "O banco não deveria aceitar conexões da internet: limite a porta à rede interna (ver abaixo).",
+            "Use senhas longas e únicas para cada conta, e nunca a conta root/postgres para a aplicação.",
+            "Bloqueie os IPs no firewall (o fail2ban tem filtros para MySQL e PostgreSQL).",
+        ],
+        "commands": [
+            "sudo ufw deny 3306/tcp; sudo ufw deny 5432/tcp     # fecha a porta para a internet",
+            "# MySQL (my.cnf): bind-address = 127.0.0.1",
+            "# PostgreSQL (postgresql.conf): listen_addresses = 'localhost'",
+        ],
+    },
+    "db_spraying": {
+        "title": "Várias contas do banco testadas",
+        "severity": "medio",
+        "why": "O mesmo IP tentou várias contas (root, admin, postgres...): é uma lista pronta de nomes.",
+        "steps": [
+            "Apague contas padrão e de teste que não usa.",
+            "Permita login só de hosts conhecidos (usuario@'10.0.0.%' no MySQL, pg_hba.conf no PostgreSQL).",
+        ],
+        "commands": [
+            "SELECT user, host FROM mysql.user;            -- MySQL",
+            "SELECT rolname FROM pg_roles WHERE rolcanlogin; -- PostgreSQL",
+        ],
+    },
+    "db_exposed": {
+        "title": "Banco de dados aberto para a internet",
+        "severity": "alto",
+        "why": ("Chegaram tentativas de login de IPs de fora da rede interna: a porta do banco está acessível pela "
+                "internet. Bancos quase nunca precisam disso, e robôs procuram essas portas o tempo todo."),
+        "steps": [
+            "Faça o banco escutar só na rede interna ou em localhost.",
+            "Feche a porta no firewall e no painel da hospedagem (security group).",
+            "Se precisar acessar de fora, use VPN ou túnel SSH, nunca a porta aberta.",
+        ],
+        "commands": [
+            "# MySQL (/etc/mysql/mysql.conf.d/mysqld.cnf): bind-address = 127.0.0.1",
+            "# PostgreSQL (postgresql.conf): listen_addresses = 'localhost'",
+            "sudo ufw deny 3306/tcp && sudo ufw deny 5432/tcp",
+            "ssh -L 5432:localhost:5432 usuario@servidor    # acesso de fora por túnel SSH",
+        ],
     },
     # --- Integridade do monitoramento (vêm do agente, não da análise do log) ------
     "agent_silent": {

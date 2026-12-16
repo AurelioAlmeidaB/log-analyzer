@@ -35,6 +35,8 @@ jobs:
         run: |
           python log_analyzer.py sample_auth.log --html /tmp/painel.html
           python log_analyzer.py sample_access.log
+          python log_analyzer.py sample_mysql.log
+          python log_analyzer.py sample_postgres.log --tipo db
           python log_analyzer.py sample_auth.log --json > /tmp/analise.json
           python -c "import json; d = json.load(open('/tmp/analise.json')); assert d['totals']['events'] == 23, d['totals']"
 

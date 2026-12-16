@@ -6,6 +6,7 @@ Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+)
 
     export LA_CHAVE="la_..."    # chave da aplicação, mostrada uma vez no painel
     python3 agent.py --servidor https://seu-log-analyzer --arquivo /var/log/auth.log
+    python3 agent.py --servidor https://seu-log-analyzer --journald     # sem auth.log (Fedora, Arch...)
 
 - Guarda até onde já enviou (em ~/.local/state/log-analyzer-agent/), então pode
   parar e iniciar de novo sem duplicar nem perder linhas.
@@ -14,6 +15,8 @@ Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+)
 - Dá sinal de vida a cada minuto, mesmo sem linhas novas: se o agente parar (ou
   for parado por um invasor), o Log Analyzer avisa a equipe.
 - Avisa quando o log é zerado ou apagado, o jeito mais comum de esconder uma invasão.
+- Com --journald, lê o journal do systemd (sshd, sudo, su, useradd...) em vez de um
+  arquivo: serve para distribuições que não gravam /var/log/auth.log.
 
 Prefira passar a chave pela variável LA_CHAVE: um argumento na linha de comando
 aparece para outros usuários em `ps`.
@@ -25,8 +28,10 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
+from datetime import datetime
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -36,7 +41,11 @@ MAX_LINES_PER_BATCH = 5_000     # o servidor aceita até 10 mil
 MAX_LINE_BYTES = 8_192          # o servidor guarda no máximo isso de cada linha
 HEARTBEAT_SECONDS = 60          # sinal de vida quando não há linhas novas
 MISSING_ALERT_SECONDS = 120     # arquivo sumido por mais que isso não é rotação: avisa
-USER_AGENT = "log-analyzer-agent/1.1"
+USER_AGENT = "log-analyzer-agent/1.2"
+# journald: os programas que importam para o SSH (os mesmos que o auth.log reúne).
+JOURNAL_IDENTIFIERS = ("sshd", "sshd-session", "sudo", "su", "useradd", "usermod", "userdel", "passwd",
+                       "chpasswd", "gpasswd")
+JOURNAL_SINCE = "-7d"           # na primeira vez, a última semana (com --do-fim, só o que vier depois)
 
 
 class InvalidKey(Exception):
@@ -125,6 +134,89 @@ def read_new_lines(log_path: str, state: dict) -> tuple[list[str], dict]:
     return lines, {"inode": st.st_ino, "offset": offset + consumed}
 
 
+# --- journald --------------------------------------------------------------------------------
+
+
+class JournalError(Exception):
+    pass
+
+
+def journal_line(entry: dict) -> str | None:
+    """A entrada do journal no formato do syslog (data RFC 3339): o analisador do SSH já entende."""
+    message = entry.get("MESSAGE")
+    if isinstance(message, list):                 # bytes que não são UTF-8 vêm como lista de números
+        message = bytes(message).decode("utf-8", errors="replace")
+    if not message:
+        return None
+    try:
+        when = datetime.fromtimestamp(int(entry["__REALTIME_TIMESTAMP"]) / 1_000_000).astimezone()
+    except (KeyError, ValueError, OverflowError, OSError):
+        return None
+    ident = entry.get("SYSLOG_IDENTIFIER") or entry.get("_COMM") or "-"
+    pid = entry.get("SYSLOG_PID") or entry.get("_PID")
+    text = " ".join(str(message).split("\n"))
+    line = f"{when.isoformat(timespec='microseconds')} {entry.get('_HOSTNAME', '-')} {ident}"
+    line += f"[{pid}]: {text}" if pid else f": {text}"
+    return line[:MAX_LINE_BYTES]
+
+
+def _journalctl(args: list[str]) -> subprocess.Popen:
+    try:
+        return subprocess.Popen(["journalctl", "-o", "json", "--no-pager", *args],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except FileNotFoundError:
+        raise JournalError("journalctl não encontrado: este servidor não usa systemd. Use --arquivo.") from None
+
+
+def _filters(identifiers) -> list[str]:
+    return [f"--identifier={i}" for i in identifiers]
+
+
+def journal_tail(identifiers) -> dict:
+    """Estado que começa no fim do journal (para --do-fim)."""
+    proc = _journalctl(["-n", "1", *_filters(identifiers)])
+    out, _ = proc.communicate(timeout=60)
+    for raw in reversed(out.splitlines()):
+        if raw.strip():
+            return {"cursor": json.loads(raw)["__CURSOR"]}
+    return {"since": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")}
+
+
+def read_journal(state: dict, identifiers) -> tuple[list[str], dict]:
+    """Entradas depois do cursor salvo, até MAX_LINES_PER_BATCH, e o novo estado.
+
+    O cursor só avança no estado devolvido: se o envio falhar, a próxima leitura repete as mesmas.
+    """
+    if state.get("cursor"):
+        position = [f"--after-cursor={state['cursor']}"]
+    else:
+        position = [f"--since={state.get('since', JOURNAL_SINCE)}"]
+    proc = _journalctl([*position, *_filters(identifiers)])
+    lines, cursor = [], state.get("cursor")
+    try:
+        for raw in proc.stdout:
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            cursor = entry.get("__CURSOR", cursor)
+            line = journal_line(entry)
+            if line:
+                lines.append(line)
+            if len(lines) >= MAX_LINES_PER_BATCH:
+                break
+    finally:
+        proc.kill()
+        _, err = proc.communicate()
+    if proc.returncode not in (0, -9) and not lines and "cursor" in (err or "").lower():
+        raise JournalError(f"o journal não aceitou o cursor salvo ({err.strip()})")
+    if "not seeing messages" in (err or ""):
+        print("Aviso: sem permissão para ler o journal do sistema. Coloque o usuário no grupo systemd-journal: "
+              "sudo usermod -aG systemd-journal $USER", file=sys.stderr)
+    new_state = {"cursor": cursor} if cursor else dict(state)
+    return lines, new_state
+
+
 def send(server: str, key: str, lines: list[str], timeout: float = 20,
          event: tuple[str, str] | None = None, heartbeat: int | None = None) -> int:
     """Envia as linhas (pode ser nenhuma: vira só sinal de vida). event: (tipo, detalhe) do arquivo."""
@@ -152,12 +244,18 @@ def send(server: str, key: str, lines: list[str], timeout: float = 20,
         raise
 
 
-def run(server: str, key: str, log_path: str, interval: float, once: bool, from_end: bool) -> int:
-    state_path = state_file(server, log_path)
+def run(server: str, key: str, log_path: str | None, interval: float, once: bool, from_end: bool,
+        journald: tuple[str, ...] | None = None) -> int:
+    """Lê o arquivo `log_path`, ou o journal (journald = identificadores) se ele for dado."""
+    source = "journald:" + ",".join(journald) if journald else log_path
+    state_path = state_file(server, source)
     state = load_state(state_path)
     if not state and from_end:
-        st = os.stat(log_path)
-        state = {"inode": st.st_ino, "offset": st.st_size}
+        if journald:
+            state = journal_tail(journald)
+        else:
+            st = os.stat(log_path)
+            state = {"inode": st.st_ino, "offset": st.st_size}
         save_state(state_path, state)
     backoff = interval
     heartbeat = None if once else HEARTBEAT_SECONDS
@@ -167,8 +265,12 @@ def run(server: str, key: str, log_path: str, interval: float, once: bool, from_
     while True:
         try:
             try:
-                shrunk = truncation(log_path, state)
-                lines, new_state = read_new_lines(log_path, state)
+                if journald:
+                    shrunk = None
+                    lines, new_state = read_journal(state, journald)
+                else:
+                    shrunk = truncation(log_path, state)
+                    lines, new_state = read_new_lines(log_path, state)
                 missing_since, missing_reported = None, False
             except FileNotFoundError:
                 if once:
@@ -199,6 +301,9 @@ def run(server: str, key: str, log_path: str, interval: float, once: bool, from_
                 return 0
             if once:
                 continue
+        except JournalError as err:
+            print(f"journald: {err}", file=sys.stderr)
+            return 1
         except InvalidKey:
             print("Chave inválida. Confira LA_CHAVE ou gere uma nova chave no painel.", file=sys.stderr)
             return 2
@@ -226,7 +331,11 @@ def run(server: str, key: str, log_path: str, interval: float, once: bool, from_
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Envia as linhas novas de um log para o Log Analyzer.")
     parser.add_argument("--servidor", required=True, help="endereço do Log Analyzer, ex.: https://logs.exemplo.com")
-    parser.add_argument("--arquivo", required=True, help="log a monitorar, ex.: /var/log/auth.log")
+    parser.add_argument("--arquivo", help="log a monitorar, ex.: /var/log/auth.log")
+    parser.add_argument("--journald", action="store_true",
+                        help="lê o journal do systemd (sshd, sudo, su, useradd...) em vez de um arquivo")
+    parser.add_argument("--identificador", action="append", metavar="NOME",
+                        help="com --journald: programa a ler (repita para vários; padrão: os do SSH)")
     parser.add_argument("--chave", help="chave da aplicação (prefira a variável LA_CHAVE)")
     parser.add_argument("--intervalo", type=float, default=5, help="segundos entre verificações (padrão: 5)")
     parser.add_argument("--uma-vez", action="store_true", help="envia o que houver de novo e sai")
@@ -234,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="na primeira execução, ignora o que já está no arquivo e envia só o que chegar depois")
     args = parser.parse_args(argv)
 
+    if bool(args.arquivo) == bool(args.journald):
+        parser.error("informe --arquivo ou --journald (um dos dois)")
     if args.intervalo < 1:
         parser.error("--intervalo precisa ser de pelo menos 1 segundo")
     key = args.chave or os.environ.get("LA_CHAVE", "")
@@ -246,7 +357,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Aviso: sem HTTPS, a chave e os logs viajam sem criptografia.", file=sys.stderr)
 
     try:
-        return run(args.servidor, key, args.arquivo, args.intervalo, args.uma_vez, args.do_fim)
+        journald = tuple(args.identificador or JOURNAL_IDENTIFIERS) if args.journald else None
+        return run(args.servidor, key, args.arquivo, args.intervalo, args.uma_vez, args.do_fim, journald)
     except KeyboardInterrupt:
         return 0
 

@@ -1,0 +1,18 @@
+2026-11-22 02:40:00.112 UTC [812] LOG:  database system is ready to accept connections
+2026-11-22 02:50:01.204 UTC [1201] LOG:  connection received: host=203.0.113.88 port=51834
+2026-11-22 02:50:01.209 UTC [1201] FATAL:  password authentication failed for user "postgres"
+2026-11-22 02:50:01.209 UTC [1201] DETAIL:  Connection matched file "/etc/postgresql/16/main/pg_hba.conf" line 102: "host all all 0.0.0.0/0 scram-sha-256"
+2026-11-22 02:50:01.733 UTC [1202] LOG:  connection received: host=203.0.113.88 port=51840
+2026-11-22 02:50:01.737 UTC [1202] FATAL:  password authentication failed for user "postgres"
+2026-11-22 02:50:02.251 UTC [1203] LOG:  connection received: host=203.0.113.88 port=51852
+2026-11-22 02:50:02.255 UTC [1203] FATAL:  password authentication failed for user "postgres"
+2026-11-22 02:50:02.770 UTC [1204] LOG:  connection received: host=203.0.113.88 port=51866
+2026-11-22 02:50:02.774 UTC [1204] FATAL:  password authentication failed for user "postgres"
+2026-11-22 02:50:03.289 UTC [1205] LOG:  connection received: host=203.0.113.88 port=51870
+2026-11-22 02:50:03.292 UTC [1205] FATAL:  password authentication failed for user "postgres"
+2026-11-22 02:50:03.808 UTC [1206] LOG:  connection received: host=203.0.113.88 port=51884
+2026-11-22 02:50:03.811 UTC [1206] FATAL:  role "admin" does not exist
+2026-11-22 02:50:04.330 UTC [1207] LOG:  connection received: host=203.0.113.88 port=51890
+2026-11-22 02:50:04.336 UTC [1207] LOG:  connection authorized: user=postgres database=postgres application_name=psql
+2026-11-22 09:00:00.120 UTC [1300] LOG:  connection received: host=10.0.0.12 port=40100
+2026-11-22 09:00:00.131 UTC [1300] LOG:  connection authorized: user=loja database=loja

@@ -448,7 +448,8 @@ footer { color: var(--muted); font-size: 12.5px; margin-top: 24px; display: grid
     }
     $("#eyebrow").textContent = D.nav.title || "Analisador de logs";
   } else {
-    $("#eyebrow").textContent = D.kind === "web" ? "Analisador de logs web" : "Analisador de logs SSH";
+    $("#eyebrow").textContent = { web: "Analisador de logs web", db: "Analisador de logs de banco de dados" }[D.kind]
+      || "Analisador de logs SSH";
   }
   $("#meta").append(...D.meta.map((m, i) => h("span", null, i === 0 ? h("span", { class: "mono" }, m) : m)));
 

@@ -1,0 +1,15 @@
+2026-11-22T02:40:11.104223Z 0 [System] [MY-010931] [Server] /usr/sbin/mysqld: ready for connections. Version: '8.0.40'  socket: '/var/run/mysqld/mysqld.sock'  port: 3306  MySQL Community Server - GPL.
+2026-11-22T02:47:01.218930Z 41 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:01.731004Z 42 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:02.244877Z 43 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:02.759310Z 44 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:03.270115Z 45 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:03.781622Z 46 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:04.290481Z 47 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)
+2026-11-22T02:47:04.802255Z 48	Connect	root@203.0.113.5 on loja using TCP/IP
+2026-11-22T03:10:15.102841Z 60 [Note] [MY-010926] [Server] Access denied for user 'admin'@'198.51.100.7' (using password: YES)
+2026-11-22T03:10:15.611037Z 61 [Note] [MY-010926] [Server] Access denied for user 'test'@'198.51.100.7' (using password: YES)
+2026-11-22T03:10:16.119702Z 62 [Note] [MY-010926] [Server] Access denied for user 'mysql'@'198.51.100.7' (using password: YES)
+2026-11-22T03:10:16.628339Z 63 [Note] [MY-010926] [Server] Access denied for user 'backup'@'198.51.100.7' (using password: NO)
+2026-11-22T08:30:02.330211Z 70 [Note] [MY-010926] [Server] Access denied for user 'loja'@'10.0.0.12' (using password: YES)
+2026-11-22T08:30:05.901887Z 71	Connect	loja@10.0.0.12 on loja using TCP/IP

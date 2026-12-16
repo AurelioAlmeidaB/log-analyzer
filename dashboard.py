@@ -29,6 +29,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import datetime
 
+import db_log_analyzer as db
 import web_log_analyzer as web
 from log_analyzer import (
     DEFAULT_THRESHOLD,
@@ -267,7 +268,20 @@ def _new_ip_info() -> dict:
     return {"software": [], "recon": [], "sessions": [], "connections": 0, "first": None, "last": None}
 
 
+SSH_SPEC = {
+    "kind": "ssh", "tag": "SSH",
+    "findings": {"compromise": "ssh_compromise", "bruteforce": "ssh_bruteforce", "spraying": "ssh_spraying",
+                 "scan": "ssh_scan"},
+    "no_port": "porta não registrada (ative LogLevel VERBOSE)",
+}
+
+
 def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> dict:
+    return auth_report(SSH_SPEC, parse_ssh(lines), threshold)
+
+
+def parse_ssh(lines: list[str]) -> dict:
+    """Lê o auth.log: linhas do painel, eventos de login e o contexto de cada IP."""
     records = []
     events = []                    # mesmo formato do log_analyzer, mais "line" e "invalid"
     pid_ip = {}                    # sshd[pid] -> IP: liga linhas sem IP à conexão certa
@@ -332,6 +346,16 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
             p["recon"].append({"label": info["label"], "n": n, "time": m["time"]})
         elif kind == "session":
             p["sessions"].append({"user": info["user"], "n": n, "time": m["time"]})
+    return {"records": records, "events": events, "per_ip": per_ip, "hosts": hosts, "targets": targets,
+            "first_time": first_time, "last_time": last_time, "account_events": account_events}
+
+
+def auth_report(spec: dict, parsed: dict, threshold: int) -> dict:
+    """Detecções e painel de qualquer log de login (SSH, banco de dados): mesmas regras do terminal."""
+    records, events, per_ip = parsed["records"], parsed["events"], parsed["per_ip"]
+    hosts, targets = parsed["hosts"], parsed["targets"]
+    first_time, last_time, account_events = parsed["first_time"], parsed["last_time"], parsed["account_events"]
+    names = spec["findings"]
 
     # As detecções são as do log_analyzer, para o dashboard nunca discordar do terminal.
     failures_by_ip = count_failures_by_ip(events)
@@ -387,19 +411,19 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     occurrence = lambda e: (e["ip"], e["line"], e["time"])  # noqa: E731
     if alerts:
         sessions = [(ip, s["n"]) for ip in alerts_by_ip for s in per_ip[ip]["sessions"]]
-        findings.append(finding("ssh_compromise", [(a["ip"], a["line"], a["time"]) for a in alerts], sessions))
+        findings.append(finding(names["compromise"], [(a["ip"], a["line"], a["time"]) for a in alerts], sessions))
     if bruteforce:
-        findings.append(finding("ssh_bruteforce", [occurrence(e) for e in failed if e["ip"] in brute_ips]))
+        findings.append(finding(names["bruteforce"], [occurrence(e) for e in failed if e["ip"] in brute_ips]))
     spray = {a["ip"] for a in attackers if len(a["users"]) >= 3}
     if spray:
         first_try = {}                      # uma ocorrência por conta testada
         for e in failed:
             if e["ip"] in spray:
                 first_try.setdefault((e["ip"], e["user"]), e)
-        findings.append(finding("ssh_spraying", [occurrence(e) for e in first_try.values()]))
+        findings.append(finding(names["spraying"], [occurrence(e) for e in first_try.values()]))
     recon = [a["ip"] for a in attackers if per_ip[a["ip"]]["recon"]]
     if recon:
-        findings.append(finding("ssh_scan", [(ip, r["n"], r["time"]) for ip in recon for r in per_ip[ip]["recon"]]))
+        findings.append(finding(names["scan"], [(ip, r["n"], r["time"]) for ip in recon for r in per_ip[ip]["recon"]]))
     persistence, changes = after_compromise(account_events, alerts)
     if persistence:
         findings.append(finding("ssh_persistence", [(p["ip"], p["n"], p["time"]) for p in persistence]))
@@ -453,12 +477,12 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     sessions = [dict(s, ip=a["ip"]) for a in attackers if a["risk"] == "critico" for s in a["sessions"]]
     target = {
         "title": host_port(*t0) if t0 else (hosts.most_common(1)[0][0] if hosts else "—"),
-        "tag": "SSH",
+        "tag": spec["tag"],
         "sub": "host " + (", ".join(h for h, _ in hosts.most_common()) or "—"),
         "rows": [
             {"label": "Conexões",
              "text": ", ".join(f"{c} na porta {p}" for (_, p), c in targets.most_common())
-             or "porta não registrada (ative LogLevel VERBOSE)", "muted": not targets},
+             or spec["no_port"], "muted": not targets},
             {"label": "Contas que existem", "chips": existing},
             {"label": "Contas inexistentes", "chips": missing,
              "note": "Nomes tirados de listas prontas (wordlists)." if missing else None},
@@ -471,7 +495,7 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     critical_lines = {a["line"] for a in alerts}
     embedded, note = embed_lines(records, critical_lines, lambda r: r["ip"] or r["k"] != "other")
     return {
-        "kind": "ssh",
+        "kind": spec["kind"],
         "hosts": [h for h, _ in hosts.most_common()],
         "targets": [{"dst": d, "port": p, "connections": c} for (d, p), c in targets.most_common()],
         "period": {"start": first_time, "end": last_time},
@@ -508,6 +532,61 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         "lines": embedded,
         "lines_note": note,
     }
+
+
+DB_SPEC = {
+    "kind": "db", "tag": "Banco de dados",
+    "findings": {"compromise": "db_compromise", "bruteforce": "db_bruteforce", "spraying": "db_spraying",
+                 "scan": "db_spraying"},
+    "no_port": "conexões não registradas (PostgreSQL: log_connections = on)",
+}
+
+
+def parse_db(lines: list[str]) -> dict:
+    """Lê o log do MySQL/MariaDB/PostgreSQL no mesmo formato do auth.log (ver db_log_analyzer)."""
+    records, events = [], []
+    per_ip = defaultdict(_new_ip_info)
+    pid_ip: dict = {}
+    first_time = last_time = None
+    for n, raw in enumerate(lines, 1):
+        text = raw.rstrip("\r\n")
+        kind, event = db.parse_line(text, pid_ip)
+        records.append({"n": n, "k": kind, "t": text, "ip": event["ip"] if event else None})
+        when = db.iso_time(text)
+        if when:
+            first_time, last_time = first_time or when, when
+        if not event:
+            continue
+        p = per_ip[event["ip"]]
+        p["first"] = p["first"] or event["time"]
+        p["last"] = event["time"] or p["last"]
+        if kind == "connection":
+            p["connections"] += 1
+        else:
+            events.append(dict(event, line=n))
+    return {"records": records, "events": events, "per_ip": per_ip, "hosts": Counter(), "targets": Counter(),
+            "first_time": first_time, "last_time": last_time, "account_events": []}
+
+
+def analyze_db_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> dict:
+    name = db.engine(lines) or "Banco de dados"
+    parsed = parse_db(lines)
+    data = auth_report(dict(DB_SPEC, tag=name), parsed, threshold)
+    # Banco aceitando conexões de fora da rede interna: a porta está aberta para a internet.
+    outside = {}
+    for e in parsed["events"]:
+        if db.from_internet(e["ip"]):
+            outside.setdefault(e["ip"], (e["ip"], e["line"], e["time"]))
+    for r in parsed["records"]:
+        if r["k"] == "connection" and r["ip"] and db.from_internet(r["ip"]):
+            outside.setdefault(r["ip"], (r["ip"], r["n"], db.iso_time(r["t"])))
+    if outside:
+        data["findings"] = sort_findings([*data["findings"], finding("db_exposed", list(outside.values()))])
+    data["target"]["title"] = name
+    data["target"]["sub"] = plural(len(outside), "IP de fora da rede", "IPs de fora da rede") + " tentou entrar"
+    data["labels"].update({"accounts_title": "Contas do banco mais atacadas",
+                           "target_sub": "O banco de dados e de onde vieram as conexões."})
+    return data
 
 
 def profile_ssh_ip(ip: str, evs: list, extra: dict, threshold: int, is_brute: bool, alerts: list) -> dict:
@@ -591,13 +670,16 @@ def analyze_web_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     by_line = {e["n"]: e for e in events}
     login_alerts = web.detect_login_compromise(events, threshold)
     exposed = [e for e in events if web.is_exposed(e)]
+    webshells = [e for e in events if e["wp"] == "webshell"]
 
     records = []
     for n, raw in enumerate(lines, 1):
         e = by_line.get(n)
         kind = "other"
         if e:
-            if e["attack"]:
+            if e["wp"] == "webshell":
+                kind = "attack_ok"
+            elif e["attack"]:
                 kind = "attack_ok" if 200 <= e["status"] < 300 else "attack"
             elif e["login"]:
                 kind = "login_ok" if e["login"] == "success" else "login_fail"
@@ -650,11 +732,31 @@ def analyze_web_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         hits = [occurrence(e) for e in events if e["attack"] == kind]
         if hits:
             findings.append(finding(key, hits))
-    login_fail = Counter(e["ip"] for e in events if e["login"] == "fail")
+    if webshells:
+        findings.insert(0, finding("web_webshell", [occurrence(e) for e in webshells]))
+    # O XML-RPC do WordPress responde 200 até com senha errada (e testa centenas por pedido):
+    # vira um achado próprio, com a correção certa (desligar o XML-RPC).
+    xmlrpc = Counter(e["ip"] for e in events if e["login"] == "fail" and e["wp"] == "xmlrpc")
+    xmlrpc_ips = {ip for ip, n in xmlrpc.items() if n >= threshold}
+    if xmlrpc_ips:
+        findings.append(finding("web_wp_xmlrpc", [occurrence(e) for e in events
+                                                  if e["wp"] == "xmlrpc" and e["ip"] in xmlrpc_ips]))
+    login_fail = Counter(e["ip"] for e in events if e["login"] == "fail" and e["wp"] != "xmlrpc")
     brute = [ip for ip, n in login_fail.items() if n >= threshold]
     if brute:
-        findings.append(finding("web_login_bruteforce",
-                                [occurrence(e) for e in events if e["login"] == "fail" and e["ip"] in brute]))
+        findings.append(finding("web_login_bruteforce", [occurrence(e) for e in events if e["login"] == "fail"
+                                                         and e["wp"] != "xmlrpc" and e["ip"] in brute]))
+    enum = [occurrence(e) for e in events if e["wp"] == "user_enum"]
+    if enum:
+        findings.append(finding("web_wp_user_enum", enum))
+    probed = defaultdict(set)
+    for e in events:
+        if e["wp"] == "plugin_probe":
+            probed[e["ip"]].add(e["path"].split("/")[3].lower())
+    plugin_scanners = {ip for ip, names in probed.items() if len(names) >= web.WP_PLUGIN_SCAN_THRESHOLD}
+    if plugin_scanners:
+        findings.append(finding("web_wp_plugin_scan", [occurrence(e) for e in events
+                                                       if e["wp"] == "plugin_probe" and e["ip"] in plugin_scanners]))
     probes = [occurrence(e) for e in events if e["attack"] == "sensitive" and not web.is_exposed(e)]
     if probes and not exposed:
         findings.append(finding("web_sensitive_probe", probes))
@@ -663,15 +765,19 @@ def analyze_web_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         findings.append(finding("web_scanning", [occurrence(e) for e in events if e["ip"] in scanners]))
 
     # Veredito
-    critical_lines = {e["n"] for e in exposed} | {a["n"] for a in login_alerts}
+    critical_lines = {e["n"] for e in exposed} | {a["n"] for a in login_alerts} | {e["n"] for e in webshells}
     if critical_lines:
-        parts = [f"{e['ip']} baixou {shorten(e['path'], 50)} (resposta {e['status']}, {e['size']} bytes)."
-                 for e in exposed[:2]]
+        parts = [f"{e['ip']} executou {shorten(e['path'], 50)} na pasta de uploads (resposta {e['status']}): "
+                 "sinal de webshell." for e in webshells[:2]]
+        parts += [f"{e['ip']} baixou {shorten(e['path'], 50)} (resposta {e['status']}, {e['size']} bytes)."
+                  for e in exposed[:2]]
         parts += [f"{a['ip']} errou a senha {a['failures']} vezes em {a['path']} e depois entrou "
                   f"({by_ip[a['ip']]['tool']})." for a in login_alerts[:2]]
         first = min(critical_lines)
         first_ip = by_line[first]["ip"]
-        title = ("Ataques com sucesso" if exposed and login_alerts
+        kinds = [bool(webshells), bool(exposed), bool(login_alerts)]
+        title = ("Ataques com sucesso" if sum(kinds) > 1
+                 else "Webshell rodando no site" if webshells
                  else "Arquivo sensível exposto" if exposed else "Um atacante entrou no site")
         verdict = {"level": "critico", "title": title, "text": " ".join(parts),
                    "actions": [{"label": f"Ver no log (L{first})", "line": first},
@@ -795,7 +901,7 @@ def profile_web_ip(ip: str, evs: list, threshold: int, alerts: list) -> dict:
     if exposed:
         techniques.append({"id": "T1552.001", "evidence": [e["n"] for e in exposed]})
 
-    if exposed or alerts:
+    if exposed or alerts or any(e["wp"] == "webshell" for e in evs):
         risk = "critico"
     elif types.keys() & {"rce", "sqli", "traversal"} or len(login_fail) >= threshold:
         risk = "alto"
@@ -855,7 +961,8 @@ def analyze_lines(lines: list[str], kind: str = "auto", threshold: int = DEFAULT
     lines = list(lines)
     if kind == "auto":
         kind = detect_kind(lines)
-    data = analyze_web_lines(lines, threshold) if kind == "web" else analyze_ssh_lines(lines, threshold)
+    analyzers = {"web": analyze_web_lines, "db": analyze_db_lines, "ssh": analyze_ssh_lines}
+    data = analyzers[kind](lines, threshold)
     data["source"] = os.path.basename(source)
     data["generated"] = datetime.now().strftime("%d/%m/%Y %H:%M")
     data["threshold"] = threshold
@@ -869,7 +976,8 @@ def analyze_lines(lines: list[str], kind: str = "auto", threshold: int = DEFAULT
     return data
 
 
-KIND_NAMES = {"ssh": "SSH (auth.log)", "web": "web (access.log do nginx/Apache)"}
+KIND_NAMES = {"ssh": "SSH (auth.log)", "web": "web (access.log do nginx/Apache)",
+              "db": "de banco de dados (MySQL, MariaDB ou PostgreSQL)"}
 
 
 def format_warning(lines: list[str], kind: str, events: int) -> str | None:

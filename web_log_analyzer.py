@@ -6,6 +6,8 @@ Detecta por requisição:
   - procura por arquivos sensíveis (.env, .git, backups) e se algum respondeu 200
   - brute force no formulário de login e login aceito depois dele
   - varredura (muitos 404) e a ferramenta usada, pelo user-agent
+  - WordPress: descoberta de usuários, brute force pelo XML-RPC, procura de plugins
+    vulneráveis e script PHP executado na pasta de uploads (webshell)
 
 Python puro. Use apenas em logs seus ou de laboratório.
 """
@@ -84,6 +86,16 @@ LOGIN_PATH_RE = re.compile(
 )
 
 SCAN_404_THRESHOLD = 20  # 404s do mesmo IP para chamar de varredura
+
+# WordPress (e outros sites em PHP). Testadas no caminho já decodificado.
+WP_USER_ENUM_RE = re.compile(r"^/(?:\?|index\.php\?)(?:[^#]*&)?author=\d+(?:&|$)"
+                             r"|^/wp-json/wp/v2/users\b|[?&]rest_route=/wp/v2/users\b", re.I)
+WP_PLUGIN_PROBE_RE = re.compile(r"^/wp-content/(?:plugins|themes)/[^/?]+/"
+                                r"(?:readme\.(?:txt|md)|changelog\.(?:txt|md)|style\.css)$", re.I)
+# PHP executado dentro da pasta de uploads: lá só deveria haver imagens. Responder 2xx = webshell rodando.
+WEBSHELL_RE = re.compile(r"^/(?:wp-content/)?uploads/[^?]*\.(?:php\d?|phtml|phar)$", re.I)
+XMLRPC_RE = re.compile(r"^/xmlrpc\.php$", re.I)
+WP_PLUGIN_SCAN_THRESHOLD = 5   # plugins/temas diferentes sondados pelo mesmo IP
 
 # user-agent -> (ferramenta, explicação, é ferramenta de ataque/varredura?)
 UA_TOOLS = [
@@ -181,6 +193,21 @@ def login_result(req: dict) -> str | None:
     return "success" if 300 <= status < 400 else "fail"
 
 
+def wordpress_signal(req: dict) -> str | None:
+    """"webshell", "user_enum", "plugin_probe", "xmlrpc" ou None."""
+    decoded = _decode(req["path"][:MAX_INSPECT])
+    path = decoded.split("?", 1)[0]
+    if WEBSHELL_RE.match(path) and 200 <= req["status"] < 300:
+        return "webshell"
+    if WP_USER_ENUM_RE.search(decoded):
+        return "user_enum"
+    if WP_PLUGIN_PROBE_RE.match(path):
+        return "plugin_probe"
+    if XMLRPC_RE.match(path) and req["method"] == "POST":
+        return "xmlrpc"
+    return None
+
+
 def detect_tool(ua: str) -> tuple[str, str, bool] | None:
     for pattern, tool, why, offensive in UA_TOOLS:
         if pattern.search(ua):
@@ -198,6 +225,7 @@ def web_events_from_lines(lines: Iterable[str]) -> list[dict]:
         req["n"] = n
         req["attack"] = classify_request(req)
         req["login"] = login_result(req)
+        req["wp"] = wordpress_signal(req)
         events.append(req)
     return events
 

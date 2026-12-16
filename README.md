@@ -6,11 +6,11 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![291 testes](https://img.shields.io/badge/testes-291-2ea44f)
+![313 testes](https://img.shields.io/badge/testes-313-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
-Lê os logs de um servidor Linux (`auth.log`) ou de um site (`access.log` do nginx/Apache) e responde às perguntas que importam numa investigação:
+Lê os logs de um servidor Linux (`auth.log` ou journald), de um site (`access.log` do nginx/Apache, com detecções de WordPress) ou de um banco de dados (MySQL, MariaDB, PostgreSQL) e responde às perguntas que importam numa investigação:
 
 1. **Alguém está atacando?** Brute force, SQL injection, varreduras, execução de comandos...
 2. **O que está sendo atacado?** Contas, páginas, arquivos.
@@ -192,9 +192,31 @@ Formatos aceitos: data clássica do syslog (`Nov 22 02:47:03`) e RFC 3339 (`2026
 | Path traversal | `../../etc/passwd`, inclusive com dupla codificação `%252e%252e` | alta |
 | XSS | `<script>`, `onerror=`, `javascript:` | média |
 | Brute force no login | ≥ 5 senhas erradas do mesmo IP no formulário de login | alta |
+| **WordPress:** webshell | `.php` na pasta de uploads respondendo **200**: script enviado pelo atacante rodando no servidor | crítica |
+| **WordPress:** brute force pelo XML-RPC | ≥ 5 `POST /xmlrpc.php` do mesmo IP (testa centenas de senhas por pedido) | alta |
+| **WordPress:** descoberta de usuários | `/?author=1`, `/wp-json/wp/v2/users` | média |
+| **WordPress:** procura de plugins vulneráveis | `readme.txt` de ≥ 5 plugins ou temas diferentes | média |
 | Varredura | ≥ 20 respostas 404 ou ferramenta de varredura | baixa |
 
 Antes de comparar, o texto é **normalizado** como o servidor vai interpretá-lo, para pegar payloads disfarçados: até três camadas de codificação de URL (`%252527`), entidades HTML (`&#x3C;script`), `\u003c`, comentários SQL no lugar de espaços (`UNION/**/SELECT`, `/*!50000UNION*/`), bytes nulos (`%00`) e UTF-8 malformado (`..%c0%af`). Os testes conferem 22 disfarces e uma lista de requisições normais que **não** podem virar alerta.
+
+### Banco de dados (MySQL, MariaDB, PostgreSQL)
+
+As tentativas de login viram eventos no mesmo formato do SSH, então valem as mesmas regras, inclusive a ordem do log.
+
+| Ataque | Como é reconhecido | Gravidade |
+|---|---|:---:|
+| Login no banco aceito depois de brute force | `Connect root@IP` (MySQL) ou `connection authorized` (PostgreSQL) depois de ≥ 5 senhas erradas seguidas do mesmo IP | crítica |
+| Brute force no banco | `Access denied for user 'root'@'IP'`, `password authentication failed`: ≥ 5 em 1 hora do mesmo IP | alta |
+| Banco aberto para a internet | tentativa de login de IP de fora da rede interna (10/8, 172.16/12, 192.168/16, loopback, CGNAT) | alta |
+| Várias contas do banco testadas | ≥ 3 contas do mesmo IP, inclusive `role "admin" does not exist` | média |
+
+**O que cada banco precisa gravar:**
+
+- **MySQL 8:** `log_error_verbosity = 3` (senhas erradas).
+- **MariaDB:** grava as senhas erradas por padrão nas versões novas.
+- **PostgreSQL:** `log_connections = on`, que grava de onde veio cada conexão e as que entraram. Sem isso, a senha errada aparece sem o IP e não vira alerta: nada é inventado.
+- **Logins aceitos no MySQL/MariaDB:** só aparecem no general log (`Connect`).
 
 ### Qual ferramenta o atacante usou
 
@@ -248,6 +270,7 @@ Só precisa do Python, sem bibliotecas externas. O formato do log é detectado s
 ```bash
 python3 log_analyzer.py sample_auth.log                          # relatório SSH
 python3 log_analyzer.py sample_access.log                        # relatório web
+python3 log_analyzer.py sample_postgres.log                      # relatório de banco de dados
 python3 log_analyzer.py sample_auth.log --html painel.html       # + painel HTML
 python3 log_analyzer.py /var/log/auth.log --limite 10            # outro limite de brute force
 python3 log_analyzer.py sample_auth.log --json > analise.json    # análise completa em JSON
@@ -256,7 +279,7 @@ python3 log_analyzer.py sample_auth.log --json > analise.json    # análise comp
 | Opção | O que faz |
 |---|---|
 | `--html ARQUIVO` | gera o painel HTML (um arquivo só, abre offline) |
-| `--tipo auto\|ssh\|web` | força o formato do log (padrão: detectar) |
+| `--tipo auto\|ssh\|web\|db` | força o formato do log (padrão: detectar) |
 | `--limite N` | falhas seguidas para considerar brute force (padrão: 5) |
 | `--json` | imprime a análise completa em JSON, para integrar com outras ferramentas |
 
@@ -358,7 +381,7 @@ Para monitorar servidores de várias pessoas (amigos, clientes), crie **uma orga
 
 ### Monitorar uma aplicação
 
-1. **Nova aplicação:** escolha *Servidor Linux (SSH)* ou *Site ou API (nginx/Apache)* e copie a chave, que aparece uma vez só.
+1. **Nova aplicação:** escolha *Servidor Linux (SSH)*, *Site ou API (nginx/Apache)* ou *Banco de dados (MySQL/MariaDB/PostgreSQL)* e copie a chave, que aparece uma vez só.
 2. **Para testar agora:** envie um arquivo de log pela página (até 10 MB). Reenviar o mesmo arquivo não duplica linhas.
 3. **Para monitorar sempre:** rode o agente no servidor:
 
@@ -387,6 +410,8 @@ O agente (`agent.py`) usa só a biblioteca padrão e:
 | `--intervalo S` | segundos entre verificações (padrão: 5) |
 | `--uma-vez` | envia o que houver de novo e sai |
 | `--do-fim` | na primeira execução, ignora o conteúdo antigo |
+| `--journald` | lê o journal do systemd em vez de um arquivo (servidores sem `/var/log/auth.log`: Fedora, Arch, RHEL, Debian mínimo) |
+| `--identificador NOME` | com `--journald`: programa a ler (repita para vários; padrão: sshd, sudo, su, useradd, usermod, passwd...) |
 
 ### Triagem de alertas
 
@@ -548,12 +573,12 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 291 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 313 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
 | Interface no navegador | Chromium de verdade (Playwright) cadastra com 2FA, envia log, abre o painel, faz a triagem, baixa evidências e confere as telas no celular; qualquer erro de JavaScript ou da CSP reprova |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**291 testes:**
+**313 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -567,6 +592,8 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_analysis_cache.py` | 5 | cache da análise, análise em segundo plano |
 | `test_email.py` | 13 | nova senha por e-mail, convite, avisos, SMTP com STARTTLS |
 | `test_qa_regressions.py` | 10 | um teste para cada defeito achado na rodada de QA |
+| `test_log_types.py` | 18 | MySQL, MariaDB e PostgreSQL (formatos de data, IP no prefixo, rede interna), WordPress, journald com um `journalctl` falso (cursor, lotes, erros) |
+| `test_db_apps.py` | 4 | aplicação de banco de dados de ponta a ponta e a migração que a permite sem perder dados |
 | `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
 | `test_evidence.py` | 21 | selo de integridade contra cada tipo de adulteração, pacote de evidências, linha do tempo de um IP, bloqueio |
 | `test_operations.py` | 17 | autoverificação de produção, backup cifrado (adulterado, cortado, chave errada), sinal externo, e-mail sem revelar contas |
@@ -590,7 +617,7 @@ Além dos testes, o projeto passou por uma rodada de QA:
 
 | Verificação | Resultado |
 |---|---|
-| Cobertura dos testes (`coverage`, com ramos) | 90% |
+| Cobertura dos testes (`coverage`, com ramos) | 91% |
 | Análise estática (`ruff`) | nenhum erro |
 | Segurança do código (`bandit`) | nenhum achado de gravidade alta; os avisos de SQL foram conferidos um a um (valores sempre como parâmetros) |
 | Dependências (`pip-audit`) | nenhuma vulnerabilidade conhecida |
@@ -633,6 +660,19 @@ Todos usam IPs reservados para documentação (RFC 5737), que não pertencem a n
 
 </details>
 
+<details>
+<summary><code>sample_mysql.log</code> e <code>sample_postgres.log</code>: banco de dados</summary>
+
+| Log | IP | O que acontece | Resultado |
+|---|---|---|---|
+| MySQL | 203.0.113.5 | 7 senhas erradas para `root` e entra | **crítico** |
+| MySQL | 198.51.100.7 | testa `admin`, `test`, `mysql`, `backup` | médio |
+| MySQL | 10.0.0.12 | a aplicação erra uma vez e entra (rede interna) | baixo |
+| PostgreSQL | 203.0.113.88 | 6 senhas erradas para `postgres` e entra | **crítico** |
+| PostgreSQL | 10.0.0.12 | a aplicação conectando | baixo |
+
+</details>
+
 ---
 
 ## Estrutura do projeto
@@ -640,7 +680,8 @@ Todos usam IPs reservados para documentação (RFC 5737), que não pertencem a n
 ```
 .github/workflows/        integração contínua: testes, análise estática, segurança e imagem Docker
 log_analyzer.py           CLI e regras do SSH: parse_line → eventos → contagens → detecções → relatório
-web_log_analyzer.py       regras do nginx/Apache: assinaturas, login, ferramenta pelo user-agent
+web_log_analyzer.py       regras do nginx/Apache: assinaturas, login, WordPress, ferramenta pelo user-agent
+db_log_analyzer.py        regras do MySQL/MariaDB/PostgreSQL: senhas erradas, logins, rede interna
 remediation.py            como corrigir cada tipo de ataque
 dashboard.py              monta os dados do painel (SSH e web) e gera o HTML
 dashboard_template.html   o painel: HTML, CSS e JS sem dependências
@@ -665,9 +706,10 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    291 testes (unittest)
+tests/                    313 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
+sample_mysql.log, sample_postgres.log  logs de banco de dados de exemplo
 Dockerfile                imagem de produção: gunicorn, sem root
 docker-compose.yml        o site atrás do Caddy, com HTTPS automático
 deploy/                   Caddyfile, backup.sh e restaurar.sh
@@ -766,7 +808,7 @@ O que continua valendo saber:
 ## Próximos passos
 
 - [ ] Passkeys (WebAuthn) como alternativa ao código de 6 dígitos
-- [ ] Mais tipos de log: `journald` direto, banco de dados (MySQL/PostgreSQL), painel do WordPress
+- [ ] Mais tipos de log: Windows (Event Log), firewall (ufw/iptables), e-mail (Postfix/Dovecot)
 - [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas
 - [ ] Mandar só o resumo agregado (nunca o log cru) para um LLM explicar o incidente em português
 

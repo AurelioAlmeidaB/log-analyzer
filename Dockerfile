@@ -12,7 +12,7 @@ WORKDIR /app
 COPY requirements.txt requirements-prod.txt ./
 RUN pip install -r requirements-prod.txt
 
-COPY log_analyzer.py web_log_analyzer.py remediation.py dashboard.py dashboard_template.html agent.py ./
+COPY log_analyzer.py web_log_analyzer.py db_log_analyzer.py remediation.py dashboard.py dashboard_template.html agent.py ./
 COPY webapp ./webapp
 
 # Usuário sem privilégios. /app/instance existe só porque o Flask a cria ao iniciar;

@@ -14,9 +14,11 @@
       <legend><strong>Que log vai ser monitorado?</strong></legend>
       <div class="radio-cards field">
         <label><input type="radio" name="kind" value="ssh" {% if form.kind == 'ssh' %}checked{% endif %}>
-          <span><strong>Servidor Linux (SSH)</strong><span class="muted">/var/log/auth.log: brute force, contas atacadas, logins depois de ataque.</span></span></label>
+          <span><strong>Servidor Linux (SSH)</strong><span class="muted">/var/log/auth.log ou o journald: brute force, contas atacadas, login depois de ataque e o que o invasor fez depois.</span></span></label>
         <label><input type="radio" name="kind" value="web" {% if form.kind == 'web' %}checked{% endif %}>
-          <span><strong>Site ou API (nginx / Apache)</strong><span class="muted">access.log: SQL injection, XSS, path traversal, arquivos expostos, varreduras.</span></span></label>
+          <span><strong>Site ou API (nginx / Apache)</strong><span class="muted">access.log: SQL injection, XSS, path traversal, arquivos expostos, varreduras e WordPress (webshell, XML-RPC, plugins).</span></span></label>
+        <label><input type="radio" name="kind" value="db" {% if form.kind == 'db' %}checked{% endif %}>
+          <span><strong>Banco de dados (MySQL / MariaDB / PostgreSQL)</strong><span class="muted">log de erros: brute force, contas testadas, login depois de ataque e banco aberto para a internet.</span></span></label>
       </div>
     </fieldset>
     <div class="field">

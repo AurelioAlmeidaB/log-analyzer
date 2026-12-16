@@ -254,6 +254,39 @@ MIGRATIONS = {
     """,
 }
 
+APP_KINDS = ("ssh", "web", "db")
+
+
+def _rebuild_apps_with_kinds(db: sqlite3.Connection) -> None:
+    """Versão 8: aplicações de banco de dados (kind = 'db').
+
+    O SQLite não muda um CHECK com ALTER TABLE: a tabela é recriada com o mesmo
+    esquema e os mesmos dados, como manda a documentação dele (12 passos), com as
+    chaves estrangeiras desligadas para as linhas de log e alertas não irem junto.
+    """
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'apps'").fetchone()[0]
+    old_check = "CHECK (kind IN ('ssh', 'web'))"
+    if old_check not in sql:
+        return
+    kinds = ", ".join(f"'{k}'" for k in APP_KINDS)
+    new_sql = sql.replace(old_check, f"CHECK (kind IN ({kinds}))").replace("CREATE TABLE apps", "CREATE TABLE apps_v8", 1)
+    indexes = [r[0] for r in db.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'apps' "
+                                        "AND sql IS NOT NULL")]
+    columns = ", ".join(r[1] for r in db.execute("PRAGMA table_info(apps)"))
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.executescript(f"BEGIN;\n{new_sql};\nINSERT INTO apps_v8 ({columns}) SELECT {columns} FROM apps;\n"
+                         "DROP TABLE apps;\nALTER TABLE apps_v8 RENAME TO apps;\n"
+                         + "".join(f"{i};\n" for i in indexes) + "PRAGMA user_version = 8;\nCOMMIT;")
+        problems = db.execute("PRAGMA foreign_key_check").fetchall()
+        if problems:
+            raise sqlite3.IntegrityError(f"migração 8 deixou referências quebradas: {problems[:3]}")
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+
+
+MIGRATIONS[8] = _rebuild_apps_with_kinds
+
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
@@ -275,8 +308,12 @@ def migrate(db: sqlite3.Connection) -> int:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     for number in sorted(MIGRATIONS):
         if number > version:
-            # Tudo numa transação: ou a migração inteira entra, ou nada muda.
-            db.executescript(f"BEGIN;\n{MIGRATIONS[number]}\nPRAGMA user_version = {number};\nCOMMIT;")
+            if callable(MIGRATIONS[number]):        # migração que precisa de Python (ver a função)
+                MIGRATIONS[number](db)
+                db.execute(f"PRAGMA user_version = {number}")
+            else:
+                # Tudo numa transação: ou a migração inteira entra, ou nada muda.
+                db.executescript(f"BEGIN;\n{MIGRATIONS[number]}\nPRAGMA user_version = {number};\nCOMMIT;")
             version = number
     return version
 

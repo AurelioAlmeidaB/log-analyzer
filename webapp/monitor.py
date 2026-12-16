@@ -32,8 +32,9 @@ bp = Blueprint("monitor", __name__)
 STATUS_LABELS = {"novo": "Novo", "em_analise": "Em análise", "resolvido": "Resolvido", "falso_positivo": "Falso positivo"}
 SEVERITY_SQL = "CASE severity WHEN 'critico' THEN 0 WHEN 'alto' THEN 1 WHEN 'medio' THEN 2 ELSE 3 END"
 
-KINDS = {"ssh": "Servidor Linux (SSH / auth.log)", "web": "Site ou API (nginx / Apache)"}
-LOG_HINT = {"ssh": "/var/log/auth.log", "web": "/var/log/nginx/access.log"}
+KINDS = {"ssh": "Servidor Linux (SSH / auth.log)", "web": "Site ou API (nginx / Apache)",
+         "db": "Banco de dados (MySQL / MariaDB / PostgreSQL)"}
+LOG_HINT = {"ssh": "/var/log/auth.log", "web": "/var/log/nginx/access.log", "db": "/var/log/mysql/error.log"}
 MAX_LINES_PER_APP = 200_000      # guarda só as mais recentes
 MAX_LINE_LENGTH = 8_192
 MAX_INGEST_LINES = 10_000        # por requisição do agente

@@ -304,17 +304,19 @@ def build_report(events: list[dict], threshold: int = DEFAULT_THRESHOLD, top: in
 
 
 def detect_kind(lines: Iterable[str], sample: int = 300) -> str:
-    """"ssh" (auth.log) ou "web" (access.log do nginx/Apache), olhando as primeiras linhas."""
+    """"ssh" (auth.log), "web" (access.log do nginx/Apache) ou "db" (MySQL/MariaDB/PostgreSQL)."""
+    from db_log_analyzer import engine
     from web_log_analyzer import parse_request_line
 
+    lines = list(lines)[:sample]
     ssh = web = 0
-    for i, line in enumerate(lines):
-        if i >= sample:
-            break
+    for line in lines:
         if "sshd" in line:
             ssh += 1
         elif parse_request_line(line):
             web += 1
+    if not ssh and not web and engine(lines):
+        return "db"
     return "web" if web > ssh else "ssh"
 
 
@@ -322,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Analisa logs de autenticação SSH (auth.log) e de servidores web.")
     parser.add_argument("logfile", help="arquivo de log, ex.: /var/log/auth.log ou /var/log/nginx/access.log")
     parser.add_argument("--html", metavar="ARQUIVO", help="gera também um dashboard HTML")
-    parser.add_argument("--tipo", choices=["auto", "ssh", "web"], default="auto",
+    parser.add_argument("--tipo", choices=["auto", "ssh", "web", "db"], default="auto",
                         help="formato do log (padrão: detectar sozinho)")
     parser.add_argument("--limite", type=int, default=DEFAULT_THRESHOLD, metavar="N",
                         help=f"falhas para considerar brute force (padrão: {DEFAULT_THRESHOLD})")
@@ -357,6 +359,10 @@ def main(argv: list[str] | None = None) -> int:
         from web_log_analyzer import build_web_report
 
         print(build_web_report(lines, args.limite))
+    elif kind == "db":
+        from db_log_analyzer import events_from_lines as db_events
+
+        print(build_report(db_events(lines), args.limite))
     else:
         print(build_report(events_from_lines(lines), args.limite))
 

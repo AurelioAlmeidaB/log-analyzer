@@ -84,7 +84,10 @@ O site avisa o Healthchecks a cada 5 minutos, depois de conferir o banco e os av
 Para cada amigo:
 
 1. **Conta → Criar organização** (ex.: *Loja do João*). Aplicações, alertas, equipe e avisos de uma organização não aparecem para outra; quem não é membro recebe 404.
-2. **Nova aplicação:** *Servidor Linux* para o `auth.log`, *Site ou API* para o log do nginx/Apache. Copie a chave.
+2. **Nova aplicação:** copie a chave depois de criar. O tipo depende do log:
+   - *Servidor Linux* para o `auth.log`, ou o journald em distribuições sem ele (Fedora, Arch, RHEL);
+   - *Site ou API* para o log do nginx/Apache, com as detecções de WordPress;
+   - *Banco de dados* para o log do MySQL, MariaDB ou PostgreSQL. No PostgreSQL, ligue `log_connections = on`.
 3. **Instalar o agente** no servidor dele: na página da aplicação, abra *Instalar como serviço* e copie os comandos. O agente:
    - roda sem ser root e só com leitura dos logs;
    - volta sozinho quando o servidor reinicia;
