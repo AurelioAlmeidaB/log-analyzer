@@ -6,7 +6,7 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![286 testes](https://img.shields.io/badge/testes-286-2ea44f)
+![291 testes](https://img.shields.io/badge/testes-291-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
@@ -531,6 +531,7 @@ A própria aplicação foi atacada durante o desenvolvimento. Estas falhas foram
 ```bash
 python3 -m unittest -v                 # analisador, agente e 2FA: sem dependências
 .venv/bin/python -m unittest -v        # tudo, inclusive a aplicação web
+.venv/bin/pip install playwright && .venv/bin/python -m playwright install chromium   # para os testes de interface
 ```
 
 As ferramentas de qualidade ficam em `requirements-dev.txt`:
@@ -547,11 +548,12 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 286 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 291 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
+| Interface no navegador | Chromium de verdade (Playwright) cadastra com 2FA, envia log, abre o painel, faz a triagem, baixa evidências e confere as telas no celular; qualquer erro de JavaScript ou da CSP reprova |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**286 testes:**
+**291 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -568,6 +570,7 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
 | `test_evidence.py` | 21 | selo de integridade contra cada tipo de adulteração, pacote de evidências, linha do tempo de um IP, bloqueio |
 | `test_operations.py` | 17 | autoverificação de produção, backup cifrado (adulterado, cortado, chave errada), sinal externo, e-mail sem revelar contas |
+| `test_ui.py` | 5 | no navegador: cadastro com 2FA, upload e painel, triagem que exige nota, evidências e tudo de um IP, avisos, telas no celular (roda com o Playwright instalado) |
 | `test_privacy.py` | 7 | retenção com o selo fechando, exportação sem segredos, exclusão da organização |
 | `test_notify.py` | 32 | avisos por e-mail e Telegram (cliente contra um servidor falso), gravidade mínima, resumo e intervalo, nova tentativa, agente parado e de volta, log apagado, permissões, cadastro só por convite, uma organização por cliente |
 
@@ -596,6 +599,8 @@ Além dos testes, o projeto passou por uma rodada de QA:
 | Avisos de ponta a ponta | servidor e agente reais: invasão, log zerado e agente de volta avisados em ~2 s; agente parado, no limite configurado |
 | Produção de ponta a ponta | Docker + Caddy com HTTPS: conta com 2FA, agente por HTTPS e aviso entregue; `X-Forwarded-For` falso ignorado; backup, restauração e backup corrompido (recusado, site volta sozinho) testados |
 | Serviço do agente | o systemd gerado passa no `systemd-analyze verify` |
+| Testes de interface | acharam a página Equipe rolando para o lado no celular (um seletor de 464 px numa tela de 375): corrigido |
+| Botnet de 60 mil IPs | a página do painel tinha 57 MB e a fila ganharia um alerta por IP: agora 4,6 MB e um alerta só |
 | Testes exploratórios | 10 defeitos achados e corrigidos: 9 com teste automático em `test_qa_regressions.py` e 1 de interface conferido no navegador; mais um teste instável (dependia da virada dos 30 s do 2FA) corrigido |
 
 ### Logs de exemplo
@@ -660,7 +665,7 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    286 testes (unittest)
+tests/                    291 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 Dockerfile                imagem de produção: gunicorn, sem root
@@ -760,7 +765,6 @@ O que continua valendo saber:
 
 ## Próximos passos
 
-- [ ] Testes de interface no navegador (Playwright) na integração contínua
 - [ ] Passkeys (WebAuthn) como alternativa ao código de 6 dígitos
 - [ ] Mais tipos de log: `journald` direto, banco de dados (MySQL/PostgreSQL), painel do WordPress
 - [ ] Prazo de atendimento por gravidade (SLA) na fila de alertas

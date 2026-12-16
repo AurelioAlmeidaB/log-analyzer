@@ -3,6 +3,7 @@
 #   2. todos os testes, com análise estática e piso de cobertura, em 4 versões do Python
 #   3. segurança: bandit no código e pip-audit nas bibliotecas
 #   4. a imagem Docker: constrói, sobe só leitura e sem root, e espera ficar saudável
+#   5. a interface num navegador de verdade (Chromium, pelo Playwright)
 name: Testes
 
 on:
@@ -85,6 +86,24 @@ jobs:
         run: bandit -r . -x ./tests -lll
       - name: Vulnerabilidades conhecidas nas bibliotecas (pip-audit)
         run: pip-audit -r requirements-prod.txt
+
+  interface:
+    name: Interface no navegador (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Dependências e Chromium
+        run: |
+          python -m pip install -r requirements.txt playwright
+          python -m playwright install --with-deps chromium
+      - name: Testes de interface
+        run: python -m unittest tests.test_ui -v
 
   docker:
     name: Imagem Docker

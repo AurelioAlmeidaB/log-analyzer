@@ -23,7 +23,7 @@ from .security import audit, login_required, require
 
 bp = Blueprint("privacy", __name__)
 
-RETENTION_CHOICES = {0: "Sem prazo (só o limite de 200 mil linhas por aplicação)", 30: "30 dias", 90: "90 dias",
+RETENTION_CHOICES = {0: "Sem prazo", 30: "30 dias", 90: "90 dias",
                      180: "180 dias", 365: "1 ano"}
 RETENTION_EVERY = 3600       # a limpeza roda no máximo uma vez por hora
 

@@ -186,7 +186,8 @@ details[open] summary { margin-bottom: 12px; }
 .password { display: flex; gap: 8px; }
 .password input { flex: 1; min-width: 0; }
 .inline-form { display: flex; gap: 8px; align-items: center; margin: 0; flex-wrap: wrap; }
-.inline-form select, .inline-form input { width: auto; flex: 1 1 140px; }
+.inline-form select, .inline-form input { width: auto; flex: 1 1 140px; min-width: 0; max-width: 100%; }
+.two > * { min-width: 0; }   /* um conteúdo largo não estica a coluna (nem a página no celular) */
 .plain-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .plain-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plain-list form { margin: 0; }
