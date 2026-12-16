@@ -40,6 +40,8 @@ from log_analyzer import (
     detect_kind,
     detect_success_after_failures,
     group_alerts_by_ip,
+    to_datetime,
+    to_datetimes,
 )
 from remediation import finding, sort_findings
 
@@ -56,6 +58,21 @@ SYSLOG_RE = re.compile(
 
 # Mensagens do sshd que dão contexto ao ataque.
 # "Connection from" aparece com LogLevel VERBOSE; o banner do cliente, com LogLevel DEBUG1.
+# O que se faz com uma conta no servidor (useradd, usermod, passwd, sudo, su): depois de uma
+# invasão, é como o atacante garante que volta (persistência) e vira root.
+ACCOUNT_RE = {
+    ("useradd", "adduser"): (re.compile(r"new user: name=(?P<user>[^,\s]+)"), "conta criada"),
+    ("usermod", "gpasswd"): (re.compile(
+        r"add '(?P<user>[^']+)' to (?:shadow )?group '(?P<group>sudo|wheel|admin|root)'"
+        r"|user (?P<user2>\S+) added by \S+ to group (?P<group2>sudo|wheel|admin|root)"), "ganhou acesso de administrador"),
+    ("passwd", "chpasswd"): (re.compile(r"password changed for (?P<user>\S+)"), "senha trocada"),
+    ("sudo",): (re.compile(r"^\s*(?P<user>\S+) : .*\bUSER=root ; COMMAND=(?P<cmd>.*)$"), "virou root (sudo)"),
+    ("su",): (re.compile(r"session opened for user root\(uid=0\) by (?P<user>[^\s(]+)"), "virou root (su)"),
+}
+ROOT_LABELS = {"virou root (sudo)", "virou root (su)"}       # rotina, salvo da conta invadida
+ACCOUNT_CHANGE_LABELS = {"conta criada", "ganhou acesso de administrador"}
+SERVER_IP = "servidor"          # mudanças de conta sem invasão: não há IP de atacante
+
 CONNECTION_RE = re.compile(r"Connection from (?P<ip>\S+) port \d+ on (?P<dst>\S+) port (?P<dport>\d+)")
 SOFTWARE_RE = re.compile(r"remote software version (?P<software>\S.*)")   # sem ".+?\s*$": quadrático
 INVALID_USER_RE = re.compile(r"Invalid user (?P<user>\S*) from (?P<ip>\S+)")
@@ -102,56 +119,9 @@ TECHNIQUES = {
 RISK_ORDER = {"critico": 0, "alto": 1, "medio": 2, "baixo": 3}
 MACHINE_PACE_SECONDS = 3  # mediana <= 3 s entre tentativas: ninguém digita senha tão rápido
 
-MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
 
 
 # --- Utilidades -------------------------------------------------------------------
-
-
-def to_datetime(ts: str) -> datetime | None:
-    """Converte as datas dos logs. O formato clássico do syslog não tem ano; só as diferenças importam."""
-    try:
-        if ts[:2].isdigit() and ts[2:3] == "/":            # 27/Nov/2026:03:10:01 -0300 (nginx)
-            day, month, rest = ts.split("/", 2)
-            year, hms = rest.split(":", 1)
-            hour, minute, second = map(int, hms.split()[0].split(":"))
-            return datetime(int(year), MONTHS[month], int(day), hour, minute, second)
-        if ts[0].isdigit():                                 # 2026-11-22T02:47:03.123-03:00
-            return datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        month, day, hms = ts.split()                        # Nov 22 02:47:03
-        hour, minute, second = map(int, hms.split(":"))
-        return datetime(2000, MONTHS[month], int(day), hour, minute, second)
-    except (ValueError, KeyError, IndexError):
-        return None
-
-
-def to_datetimes(timestamps: list[str]) -> list[datetime | None]:
-    """Converte uma sequência de datas do log, deduzindo o ano do formato clássico do syslog.
-
-    "Nov 22 02:47:03" não tem ano. Como o log é lido na ordem, quando o mês volta
-    (dezembro -> janeiro) é porque o ano virou: sem isso, 31/12 23:59 -> 01/01 00:00
-    daria um intervalo negativo.
-    """
-    result = []
-    year, last_month = 2000, None
-    for ts in timestamps:
-        if ts and ts[0].isalpha():
-            month = MONTHS.get(ts[:3])
-            if month and last_month and month < last_month:
-                year += 1
-            last_month = month or last_month
-            try:
-                month_name, day, hms = ts.split()
-                hour, minute, second = map(int, hms.split(":"))
-                day = int(day)
-                if month == 2 and day == 29 and not (year % 4 == 0 and (year % 100 or year % 400 == 0)):
-                    day = 28                    # 29/02 num ano deduzido que não é bissexto
-                result.append(datetime(year, month, day, hour, minute, second))
-            except (ValueError, TypeError):
-                result.append(None)
-        else:
-            result.append(to_datetime(ts) if ts else None)
-    return result
 
 
 def pretty_time(ts: str | None) -> str:
@@ -270,6 +240,28 @@ def guess_tool(software: str | None, machine_pace: bool, recon: list, attempts: 
     return "Desconhecida", "sem informação suficiente no log"
 
 
+def after_compromise(account_events: list[dict], alerts: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(o que aconteceu com contas depois de uma invasão, mudanças de conta sem invasão).
+
+    Depois de um login aceito após brute force, qualquer conta criada, privilégio dado ou senha
+    trocada conta como obra do atacante, atribuída ao IP da invasão mais recente. Virar root
+    (sudo/su) só conta se for a conta invadida: administrador usando sudo é rotina.
+    """
+    compromises = sorted((a["line"], a["ip"], a["user"]) for a in alerts if a.get("line"))
+    persistence, changes = [], []
+    for event in account_events:
+        before = [c for c in compromises if c[0] < event["n"]]
+        if before:
+            _, ip, user = before[-1]
+            invaded = {c[2] for c in before}
+            if event["label"] not in ROOT_LABELS or event["user"] in invaded:
+                persistence.append(dict(event, ip=ip))
+                continue
+        if event["label"] in ACCOUNT_CHANGE_LABELS:
+            changes.append(event)
+    return persistence, changes
+
+
 def _new_ip_info() -> dict:
     return {"software": [], "recon": [], "sessions": [], "connections": 0, "first": None, "last": None}
 
@@ -282,6 +274,7 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     targets = Counter()
     first_time = last_time = None
     per_ip = defaultdict(_new_ip_info)
+    account_events = []            # contas criadas, privilégios, senhas, root (ACCOUNT_RE)
 
     for n, raw in enumerate(lines, 1):
         text = raw.rstrip("\r\n")
@@ -295,6 +288,11 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         last_time = m["time"]
         hosts[m["host"]] += 1
         if not m["proc"].startswith("sshd"):
+            for procs, (pattern, label) in ACCOUNT_RE.items():
+                if m["proc"] in procs and (found := pattern.search(m["msg"])):
+                    account_events.append({"n": n, "time": m["time"], "label": label,
+                                           "user": found["user"] or found.groupdict().get("user2")})
+                    break
             continue
 
         pid = m["pid"]
@@ -336,7 +334,7 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
 
     # As detecções são as do log_analyzer, para o dashboard nunca discordar do terminal.
     failures_by_ip = count_failures_by_ip(events)
-    bruteforce = detect_bruteforce(failures_by_ip, threshold)
+    bruteforce = detect_bruteforce(failures_by_ip, threshold, events)
     alerts = detect_success_after_failures(events, threshold)
     accepted = iter(e for e in events if e["status"] == "accepted")
     for a in alerts:                               # os alertas saem na ordem do log
@@ -400,6 +398,11 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     recon = [a["ip"] for a in attackers if per_ip[a["ip"]]["recon"]]
     if recon:
         findings.append(finding("ssh_scan", [(ip, r["n"], r["time"]) for ip in recon for r in per_ip[ip]["recon"]]))
+    persistence, changes = after_compromise(account_events, alerts)
+    if persistence:
+        findings.append(finding("ssh_persistence", [(p["ip"], p["n"], p["time"]) for p in persistence]))
+    if changes:
+        findings.append(finding("ssh_account_change", [(SERVER_IP, c["n"], c["time"]) for c in changes]))
 
     # Veredito
     groups = group_alerts_by_ip(alerts)
@@ -414,6 +417,9 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         text += f" Ferramenta provável: {by_ip[g['ip']]['tool']}."
         if len(groups) > 1:
             text += " Outros IPs que também entraram: " + ", ".join(x["ip"] for x in groups[1:]) + "."
+        if persistence:
+            done = list(dict.fromkeys(f"{p['label']} ({p['user']})" for p in persistence))
+            text += " Depois de entrar: " + ", ".join(done[:5]) + "."
         verdict = {
             "level": "critico",
             "title": "Um atacante conseguiu entrar" if len(alerts) == 1 else f"{len(alerts)} logins aceitos após brute force",

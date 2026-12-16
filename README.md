@@ -68,7 +68,7 @@ Eventos de login: 23  |  Falhas: 21
 🚨 ALERTA: login aceito após falhas
    203.0.113.5  (12 falhas, depois sucesso como "root" em Nov 22 02:47:16)
 
-⚠️  Possível brute force (>= 5 falhas)
+⚠️  Possível brute force (>= 5 falhas em 1 hora, ou >= 20 no total)
    203.0.113.5      12 falhas
    198.51.100.7      7 falhas
 

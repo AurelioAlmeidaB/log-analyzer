@@ -8,7 +8,7 @@
     <p class="sub"><span class="mono">{{ alert|alert_ip }}</span> em <a href="{{ url_for('monitor.detail', app_id=alert.app_id) }}">{{ alert.app_name }}</a></p>
   </div>
   <div class="actions">
-    {% if alert.ip not in ('-', '*') %}<a class="btn" href="{{ url_for('evidence.timeline', ip=alert.ip) }}">Tudo deste IP</a>{% endif %}
+    {% if block_commands(alert.ip) %}<a class="btn" href="{{ url_for('evidence.timeline', ip=alert.ip) }}">Tudo deste IP</a>{% endif %}
     {% if can('export', alert.my_role) %}<a class="btn" href="{{ url_for('evidence.package', alert_id=alert.id) }}">Baixar evidências</a>{% endif %}
     <a class="btn" href="{{ url_for('monitor.dashboard', app_id=alert.app_id) }}">Abrir painel</a>
   </div>

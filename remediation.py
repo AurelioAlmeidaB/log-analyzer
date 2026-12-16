@@ -29,6 +29,40 @@ REMEDIATION = {
             "awk -F: '$3 >= 1000' /etc/passwd # contas de usuário",
         ],
     },
+    "ssh_persistence": {
+        "title": "Atacante mexeu em contas depois de entrar",
+        "severity": "critico",
+        "why": ("Depois da invasão vieram conta criada, acesso de administrador, senha trocada ou root: é como o "
+                "atacante garante que volta mesmo depois de você trocar a senha (MITRE T1136, T1098, T1548)."),
+        "steps": [
+            "Trate o servidor como comprometido: isole da rede antes de mexer.",
+            "Remova as contas criadas e tire do grupo sudo quem não deveria estar lá.",
+            "Troque as senhas e apague chaves desconhecidas em ~/.ssh/authorized_keys de todas as contas.",
+            "Procure outras portas de volta: cron, serviços novos, binários alterados.",
+            "Se não der para confiar no que encontrou, reinstale a partir de um backup limpo.",
+        ],
+        "commands": [
+            "awk -F: '$3 >= 1000 || $3 == 0' /etc/passwd     # contas de gente e root",
+            "getent group sudo wheel admin                     # quem pode virar root",
+            "sudo userdel -r CONTA_CRIADA                      # remove a conta e a pasta",
+            "sudo find / -name authorized_keys -newer /etc/hostname 2>/dev/null",
+            "sudo systemctl list-unit-files --state=enabled | head -50",
+        ],
+    },
+    "ssh_account_change": {
+        "title": "Conta criada ou com acesso de administrador",
+        "severity": "medio",
+        "why": "Uma conta foi criada ou entrou no grupo sudo. Pode ser trabalho normal; confirme quem fez.",
+        "steps": [
+            "Pergunte à equipe se alguém criou a conta ou deu o acesso.",
+            "Se ninguém fez, trate como invasão: veja quem entrou no servidor nesse horário.",
+            "Feito por alguém da equipe, marque como falso positivo com uma nota de quem fez.",
+        ],
+        "commands": [
+            "getent group sudo wheel admin",
+            "last -i | head -20",
+        ],
+    },
     "ssh_bruteforce": {
         "title": "Brute force no SSH",
         "severity": "alto",

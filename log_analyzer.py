@@ -23,12 +23,18 @@ import json
 import re
 import sys
 from collections import Counter
+from datetime import datetime
 from typing import Iterable
 
 DEFAULT_THRESHOLD = 5
 # "message repeated N times" vem do log: sem teto, uma linha de 120 bytes com
 # N = 50 milhões criaria 50 milhões de eventos e esgotaria a memória.
 MAX_REPEAT = 10_000
+# Brute force: o limite de falhas dentro de 1 hora, ou 4x o limite no total. Quem erra a senha
+# duas vezes por dia não vira atacante numa semana de log; o atacante lento de propósito, sim.
+BRUTE_WINDOW_SECONDS = 3600
+SLOW_FACTOR = 4
+MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
 
 # --- Passo 1: regex -----------------------------------------------------------
 
@@ -101,6 +107,55 @@ def load_events(path: str) -> list[dict]:
         return events_from_lines(f)
 
 
+# --- Datas -------------------------------------------------------------------
+
+
+def to_datetime(ts: str) -> datetime | None:
+    """Converte as datas dos logs. O formato clássico do syslog não tem ano; só as diferenças importam."""
+    try:
+        if ts[:2].isdigit() and ts[2:3] == "/":            # 27/Nov/2026:03:10:01 -0300 (nginx)
+            day, month, rest = ts.split("/", 2)
+            year, hms = rest.split(":", 1)
+            hour, minute, second = map(int, hms.split()[0].split(":"))
+            return datetime(int(year), MONTHS[month], int(day), hour, minute, second)
+        if ts[0].isdigit():                                 # 2026-11-22T02:47:03.123-03:00
+            return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        month, day, hms = ts.split()                        # Nov 22 02:47:03
+        hour, minute, second = map(int, hms.split(":"))
+        return datetime(2000, MONTHS[month], int(day), hour, minute, second)
+    except (ValueError, KeyError, IndexError):
+        return None
+
+
+def to_datetimes(timestamps: list[str]) -> list[datetime | None]:
+    """Converte uma sequência de datas do log, deduzindo o ano do formato clássico do syslog.
+
+    "Nov 22 02:47:03" não tem ano. Como o log é lido na ordem, quando o mês volta
+    (dezembro -> janeiro) é porque o ano virou: sem isso, 31/12 23:59 -> 01/01 00:00
+    daria um intervalo negativo.
+    """
+    result = []
+    year, last_month = 2000, None
+    for ts in timestamps:
+        if ts and ts[0].isalpha():
+            month = MONTHS.get(ts[:3])
+            if month and last_month and month < last_month:
+                year += 1
+            last_month = month or last_month
+            try:
+                month_name, day, hms = ts.split()
+                hour, minute, second = map(int, hms.split(":"))
+                day = int(day)
+                if month == 2 and day == 29 and not (year % 4 == 0 and (year % 100 or year % 400 == 0)):
+                    day = 28                    # 29/02 num ano deduzido que não é bissexto
+                result.append(datetime(year, month, day, hour, minute, second))
+            except (ValueError, TypeError):
+                result.append(None)
+        else:
+            result.append(to_datetime(ts) if ts else None)
+    return result
+
+
 # --- Passo 3: contagens -------------------------------------------------------
 
 
@@ -115,9 +170,43 @@ def count_failures_by_user(events: list[dict]) -> Counter:
 # --- Passo 4: detecções -------------------------------------------------------
 
 
-def detect_bruteforce(failures_by_ip: Counter, threshold: int = DEFAULT_THRESHOLD) -> list[tuple[str, int]]:
-    """IPs com falhas >= limite, do mais ativo para o menos ativo. Severidade: média."""
-    return [(ip, n) for ip, n in failures_by_ip.most_common() if n >= threshold]
+def _peak(times: list, window: float) -> int:
+    """Maior número de datas dentro de uma janela de `window` segundos."""
+    best, start = 0, 0
+    for end in range(len(times)):
+        while (times[end] - times[start]).total_seconds() > window:
+            start += 1
+        best = max(best, end - start + 1)
+    return best
+
+
+def detect_bruteforce(failures_by_ip: Counter, threshold: int = DEFAULT_THRESHOLD,
+                      events: list[dict] | None = None) -> list[tuple[str, int]]:
+    """IPs com falhas >= limite, do mais ativo para o menos ativo.
+
+    Com os eventos, a hora conta: o limite precisa acontecer dentro de 1 hora, ou o total
+    chegar a 4x o limite. Datas que não dão para ler contam como seguidas (na dúvida, alerta).
+    """
+    candidates = [(ip, n) for ip, n in failures_by_ip.most_common() if n >= threshold]
+    if events is None:
+        return candidates
+    failed = [e for e in events if e["status"] == "failed"]
+    times_by_ip: dict[str, list] = {}
+    for event, when in zip(failed, to_datetimes([e["time"] for e in failed])):
+        times_by_ip.setdefault(event["ip"], []).append(when)
+    result = []
+    for ip, n in candidates:
+        times = times_by_ip.get(ip, [])
+        if n >= SLOW_FACTOR * threshold or None in times:
+            result.append((ip, n))
+            continue
+        try:
+            burst = _peak(sorted(times), BRUTE_WINDOW_SECONDS)
+        except TypeError:                 # datas com e sem fuso misturadas
+            burst = n
+        if burst >= threshold:
+            result.append((ip, n))
+    return result
 
 
 def detect_success_after_failures(events: list[dict], threshold: int = DEFAULT_THRESHOLD) -> list[dict]:
@@ -192,8 +281,8 @@ def build_report(events: list[dict], threshold: int = DEFAULT_THRESHOLD, top: in
         lines.append("✅ Nenhum login aceito após falhas")
     lines.append("")
 
-    lines.append(f"⚠️  Possível brute force (>= {threshold} falhas)")
-    suspects = detect_bruteforce(failures_by_ip, threshold)
+    lines.append(f"⚠️  Possível brute force (>= {threshold} falhas em 1 hora, ou >= {SLOW_FACTOR * threshold} no total)")
+    suspects = detect_bruteforce(failures_by_ip, threshold, events)
     for ip, n in suspects:
         lines.append(f"   {ip:<15} {n:>3} falhas")
     if not suspects:
