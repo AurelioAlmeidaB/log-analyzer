@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ ip }}{% endblock %}
+{% block content %}
+{% set risk = {'critico': 'Crítico', 'alto': 'Alto', 'medio': 'Médio', 'baixo': 'Baixo'} %}
+<div class="page-head">
+  <div>
+    <p class="muted"><a href="{{ url_for('alerts.index') }}">Alertas</a> / IP</p>
+    <h1 class="mono">{{ ip }}</h1>
+    <p class="sub">Tudo o que este IP fez nas aplicações de {{ g.org.name }}, na ordem em que chegou.</p>
+  </div>
+</div>
+
+<div class="two">
+  <section class="card">
+    <h2>Alertas</h2>
+    {% if alerts %}
+    <ul class="alert-list field">
+      {% for a in alerts %}
+      <li><a href="{{ url_for('alerts.detail', alert_id=a.id) }}">
+        <span class="badge {{ a.severity }}">{{ risk[a.severity] }}</span>
+        <span class="alert-title">{{ a.title }} <span class="muted">· {{ a.app_name }}</span></span>
+        <span class="status {{ a.status }}">{{ status_labels[a.status] }}</span></a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted field">Nenhum alerta para este IP.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Bloquear este IP</h2>
+    <p class="sub field">No servidor atacado, escolha um. Bloquear não substitui corrigir a falha: o atacante pode voltar de outro IP.</p>
+    <div class="copy field"><pre id="block-cmd">{{ commands|join("\n") }}</pre><button class="btn small" type="button" data-copy="block-cmd">Copiar</button></div>
+  </section>
+</div>
+
+<section class="card mt">
+  <h2>Linhas do log</h2>
+  <p class="sub field">{% if lines|length >= limit %}As {{ limit }} mais recentes{% else %}{{ lines|length }} linha(s){% endif %}, como chegaram, com a hora de chegada (UTC).</p>
+  {% if lines %}
+  <div class="table-wrap field">
+    <table>
+      <thead><tr><th>Chegou</th><th>Aplicação</th><th>Linha</th></tr></thead>
+      <tbody>
+      {% for l in lines %}
+        <tr>
+          <td class="mono nowrap small">{{ l.received_at }}</td>
+          <td class="nowrap"><a href="{{ url_for('monitor.dashboard', app_id=l.app_id) }}#L{{ l.n }}">{{ apps[l.app_id] }} · L{{ l.n }}</a></td>
+          <td><code class="small">{{ l.line }}</code></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

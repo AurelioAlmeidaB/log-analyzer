@@ -219,6 +219,24 @@ REMEDIATION = {
             "sudo journalctl --since '2 hours ago' | grep -iE 'sshd|sudo'",
         ],
     },
+    "log_tampered": {
+        "title": "Log adulterado no Log Analyzer",
+        "severity": "critico",
+        "why": ("O selo de integridade das linhas guardadas não fecha: uma linha foi alterada, apagada ou "
+                "inserida direto no banco, depois de chegar. Só quem tem acesso ao servidor do Log Analyzer "
+                "consegue fazer isso."),
+        "steps": [
+            "Veja na página da aplicação a partir de qual linha a cadeia quebrou.",
+            "Baixe o pacote de evidências agora, antes de qualquer mudança: ele registra o estado atual.",
+            "Confira quem acessou o servidor do Log Analyzer (SSH, painel da hospedagem) e troque as senhas.",
+            "Compare com o backup cifrado mais recente: as linhas dele mostram como o log estava.",
+        ],
+        "commands": [
+            "docker compose logs app | grep -i -E 'erro|error'",
+            "last -i | head -20                    # quem entrou no servidor do Log Analyzer",
+            "sh deploy/backup.sh                   # guarde o estado atual antes de mexer",
+        ],
+    },
     "log_cleared": {
         "title": "Log apagado ou zerado no servidor",
         "severity": "alto",

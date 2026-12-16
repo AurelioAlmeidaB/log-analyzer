@@ -56,6 +56,8 @@ AUDIT_LABELS = {
     "telegram_removido": "desligou os avisos pelo Telegram",
     "aviso_teste": "enviou um aviso de teste",
     "organizacao_criada": "criou a organização",
+    "evidencias_exportadas": "baixou o pacote de evidências do alerta",
+    "integridade_conferida": "conferiu o selo de integridade de",
 }
 
 

@@ -89,6 +89,9 @@ def create_app(config: dict | None = None) -> Flask:
     from . import crypto
 
     crypto.init_app(app)                 # cifra segredos antigos do 2FA guardados em texto
+    from . import integrity
+
+    integrity.init_app(app)              # sela as linhas de bancos de antes do selo
     security.init_app(app)
     notify.init_app(app)
     app.register_blueprint(auth.bp)
@@ -96,6 +99,10 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(team.bp)
     app.register_blueprint(alerts.bp)
     app.register_blueprint(notify.bp)
+    from . import evidence
+
+    app.register_blueprint(evidence.bp)
+    app.jinja_env.globals["block_commands"] = evidence.block_commands
     app.jinja_env.filters["ago"] = monitor.time_ago
     app.jinja_env.filters["ago_epoch"] = monitor.epoch_ago
 

@@ -7,7 +7,11 @@
     <h1>{{ alert.title }}</h1>
     <p class="sub"><span class="mono">{{ alert|alert_ip }}</span> em <a href="{{ url_for('monitor.detail', app_id=alert.app_id) }}">{{ alert.app_name }}</a></p>
   </div>
-  <a class="btn" href="{{ url_for('monitor.dashboard', app_id=alert.app_id) }}">Abrir painel</a>
+  <div class="actions">
+    {% if alert.ip not in ('-', '*') %}<a class="btn" href="{{ url_for('evidence.timeline', ip=alert.ip) }}">Tudo deste IP</a>{% endif %}
+    {% if can('export', alert.my_role) %}<a class="btn" href="{{ url_for('evidence.package', alert_id=alert.id) }}">Baixar evidências</a>{% endif %}
+    <a class="btn" href="{{ url_for('monitor.dashboard', app_id=alert.app_id) }}">Abrir painel</a>
+  </div>
 </div>
 
 <section class="card">
@@ -96,6 +100,12 @@
   <ol class="how field">{% for step in fix.steps %}<li>{{ step }}</li>{% endfor %}</ol>
   {% if fix.commands %}
   <div class="copy field"><pre id="fix-cmd">{{ fix.commands|join("\n") }}</pre><button class="btn small" type="button" data-copy="fix-cmd">Copiar</button></div>
+  {% endif %}
+  {% set block = block_commands(alert.ip) %}
+  {% if block %}
+  <h3 class="field">Bloquear {{ alert.ip }}</h3>
+  <p class="sub">No servidor atacado, escolha um. O atacante pode voltar de outro IP: bloquear não substitui corrigir.</p>
+  <div class="copy field"><pre id="block-cmd">{{ block|join("\n") }}</pre><button class="btn small" type="button" data-copy="block-cmd">Copiar</button></div>
   {% endif %}
 </section>
 {% endif %}

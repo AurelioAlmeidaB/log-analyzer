@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from flask import (Blueprint, Response, abort, current_app, flash, g, get_flashed_messages, jsonify, redirect,
                    render_template, request, send_file, url_for)
 
-from . import analysis, notify
+from . import analysis, integrity, notify
 from .analysis import PROJECT_ROOT
 from .db import get_db
 from .security import audit, csp_nonce, login_required, require, switch_org
@@ -70,12 +70,10 @@ def _store_lines(app_id: int, lines: list[str], source: str) -> int:
     clean = [line[:MAX_LINE_LENGTH] for line in lines if line.strip()]
     if not clean:
         return 0
-    db.executemany("INSERT INTO log_lines (app_id, line, source) VALUES (?, ?, ?)",
-                   [(app_id, line, source) for line in clean])
-    db.execute(
-        "DELETE FROM log_lines WHERE app_id = ? AND id <= ("
-        "  SELECT id FROM log_lines WHERE app_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)",
-        (app_id, app_id, MAX_LINES_PER_APP))
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")       # trava a escrita já: a cadeia de selos não pode bifurcar
+    integrity.store(db, app_id, clean, source)
+    integrity.trim(db, app_id, MAX_LINES_PER_APP)
     db.execute("UPDATE apps SET version = version + 1, last_received_at = CURRENT_TIMESTAMP WHERE id = ?", (app_id,))
     db.commit()
     return len(clean)
@@ -177,6 +175,7 @@ def new_app():
                 "INSERT INTO apps (user_id, org_id, name, kind, threshold, api_key_hash, api_key_hint) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (g.user["id"], g.org["id"], form["name"], form["kind"], threshold, key_hash, hint))
+            integrity.start(db, cur.lastrowid)
             audit("app_criada", form["name"])
             db.commit()
             return _detail(_get_app(cur.lastrowid, "manage_apps"), new_key=key)
@@ -276,7 +275,7 @@ def rotate_key(app_id: int):
 def clear_lines(app_id: int):
     app = _get_app(app_id, "manage_apps")
     db = get_db()
-    db.execute("DELETE FROM log_lines WHERE app_id = ?", (app["id"],))
+    integrity.clear(db, app["id"])
     db.execute("UPDATE apps SET version = version + 1 WHERE id = ?", (app["id"],))
     audit("logs_apagados", app["name"])
     db.commit()

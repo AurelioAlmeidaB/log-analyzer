@@ -118,7 +118,13 @@ systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="butt
     <dt>Limite de brute force</dt><dd>{{ app.threshold }} falhas seguidas</dd>
     {% if can('manage_apps', app.my_role) %}<dt>Chave</dt><dd><code>{{ app.api_key_hint }}</code></dd>{% endif %}
     <dt>Seu papel</dt><dd>{{ ROLE_LABELS[app.my_role] }}</dd>
+    <dt>Selo de integridade</dt><dd>{% if app.chain_ok == 0 %}<span class="badge critico">Quebrado</span>{% elif app.chain_checked_at %}<span class="badge baixo">Intacto</span> · conferido {{ app.chain_checked_at|ago_epoch }}{% else %}conferido uma vez por dia{% endif %}</dd>
   </dl>
+  <form method="post" action="{{ url_for('evidence.check_app', app_id=app.id) }}" class="field">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn small" type="submit">Conferir agora</button>
+    <span class="hint">Cada linha recebida tem um selo encadeado com a anterior: se alguém alterar, apagar ou inserir linhas no banco, a conferência mostra onde.</span>
+  </form>
 </section>
 
 {% if can('manage_apps', app.my_role) %}

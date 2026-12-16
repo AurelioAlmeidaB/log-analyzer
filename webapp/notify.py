@@ -348,8 +348,11 @@ def send_pending(now: float | None = None) -> int:
 
 def run_once(now: float | None = None) -> None:
     now = now or time.time()
+    from . import integrity
+
     check_silence(now)
     send_pending(now)
+    integrity.check_due(now)          # depois dos avisos: a verificação diária não atrasa nenhum
     ping(now)
 
 

@@ -234,6 +234,20 @@ MIGRATIONS = {
     ALTER TABLE apps ADD COLUMN agent_heartbeat INTEGER;   -- o agente dá sinal a cada N segundos
     ALTER TABLE apps ADD COLUMN silence_since REAL;        -- agent_seen_at quando o silêncio virou alerta
     """,
+    # Versão 6: selo de integridade das linhas (integrity.py).
+    6: """
+    ALTER TABLE log_lines ADD COLUMN chain TEXT;           -- HMAC encadeado com a linha anterior
+    ALTER TABLE apps ADD COLUMN chain_base TEXT;           -- selo da última linha que já saiu (limite)
+    ALTER TABLE apps ADD COLUMN chain_checked_at REAL;     -- última verificação automática
+    ALTER TABLE apps ADD COLUMN chain_ok INTEGER;          -- resultado dela (NULL: nunca verificada)
+    -- Começo, fim e tamanho da cadeia, assinados: apagar linhas do começo ou do fim também é percebido.
+    ALTER TABLE apps ADD COLUMN chain_head TEXT;
+    ALTER TABLE apps ADD COLUMN chain_count INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE apps ADD COLUMN chain_mac TEXT;
+    -- As linhas de antes do selo são seladas uma vez só: uma linha sem selo depois disso é adulteração.
+    CREATE TABLE integrity_state (backfilled INTEGER NOT NULL);
+    INSERT INTO integrity_state VALUES (0);
+    """,
 }
 
 
