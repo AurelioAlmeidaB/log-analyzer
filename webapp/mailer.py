@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import smtplib
 import ssl
+import threading
 from email.message import EmailMessage
 
 from flask import Flask, current_app
@@ -61,6 +62,21 @@ def external_url(endpoint: str, **values) -> str | None:
     if _dev_mode():
         return url_for(endpoint, _external=True, **values)
     return None
+
+
+def send_later(to: str, subject: str, body: str) -> None:
+    """Envia em segundo plano. Para respostas que não podem demorar mais quando o e-mail sai:
+    no "esqueci a senha", conversar com o SMTP só para contas que existem revelaria quem tem conta."""
+    if _dev_mode():
+        send(to, subject, body)
+        return
+    app = current_app._get_current_object()
+
+    def run():
+        with app.app_context():
+            send(to, subject, body)
+
+    threading.Thread(target=run, name="email", daemon=True).start()
 
 
 def send(to: str, subject: str, body: str) -> bool:

@@ -31,6 +31,7 @@ from dashboard import analyze_lines  # noqa: E402
 
 REOPEN_NOTE = "O ataque voltou a acontecer depois da resolução."
 GROUPED_SEVERITIES = {"baixo"}   # varreduras: um alerta por aplicação, não um por IP
+GROUP_ABOVE_IPS = 100            # ataque não crítico de mais IPs que isso (botnet): um alerta só
 DEBOUNCE_SECONDS = 1.5           # junta envios seguidos do agente numa análise só
 STALE_NOTICE = ("Chegaram linhas novas e a análise está sendo atualizada em segundo plano. "
                 "Clique em Atualizar em alguns segundos.")
@@ -195,7 +196,7 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
         return reason
 
     for f in data["findings"]:
-        if f["severity"] in GROUPED_SEVERITIES:
+        if f["severity"] in GROUPED_SEVERITIES or (f["severity"] != "critico" and len(f["per_ip"]) > GROUP_ABOVE_IPS):
             entries = [("*", _merge(f["per_ip"]))]
         else:
             entries = [(ip, dict(info, ip_count=1, ip_list=[ip])) for ip, info in f["per_ip"].items()]

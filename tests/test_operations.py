@@ -5,6 +5,7 @@ import io
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -194,6 +195,43 @@ class TestExternalPing(WebAppTestCase):
         with self.app.app_context(), mock.patch.object(notify, "_last_ping", 0.0), \
                 mock.patch("urllib.request.urlopen", side_effect=OSError("sem rede")):
             self.assertFalse(notify.ping(5000.0))
+
+
+class TestForgotPasswordTiming(unittest.TestCase):
+    """Com SMTP de verdade, o e-mail de nova senha sai em segundo plano: a resposta tem o mesmo tempo
+    exista a conta ou não (senão o tempo do SMTP revelaria quem tem cadastro)."""
+
+    def test_reset_email_does_not_slow_down_the_answer(self):
+        import re
+        import threading
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        app = create_app({"DATABASE": os.path.join(tmp.name, "x.db"), "SECRET_KEY": SECRET, "SMTP_HOST": "smtp.x",
+                          "PUBLIC_URL": "https://logs.exemplo.com", "MAIL_CONSOLE": False,
+                          "ANALYSIS_IN_BACKGROUND": False, "NOTIFY_IN_BACKGROUND": False})
+        conn = sqlite3.connect(os.path.join(tmp.name, "x.db"))
+        conn.execute("INSERT INTO users (email, password_hash) VALUES ('existe@exemplo.com', 'x')")
+        conn.commit()
+        sent = threading.Event()
+
+        def slow_send(to, subject, body):
+            time.sleep(0.8)                  # um SMTP lento
+            sent.set()
+            return True
+
+        client = app.test_client()
+        timings = {}
+        with mock.patch("webapp.mailer.send", side_effect=slow_send):
+            for email in ("existe@exemplo.com", "nao-existe@exemplo.com"):
+                token = re.search(r'name="csrf_token" value="([^"]+)"',
+                                  client.get("/senha/esqueci").get_data(as_text=True)).group(1)
+                start = time.perf_counter()
+                client.post("/senha/esqueci", data={"email": email, "csrf_token": token})
+                timings[email] = time.perf_counter() - start
+            self.assertTrue(sent.wait(3), "o e-mail sai mesmo assim")
+        self.assertLess(timings["existe@exemplo.com"], 0.5)
+        self.assertLess(abs(timings["existe@exemplo.com"] - timings["nao-existe@exemplo.com"]), 0.3)
 
 
 if __name__ == "__main__":

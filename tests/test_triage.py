@@ -198,5 +198,25 @@ class TestTriageSecurity(TriageTestCase):
         self.assertEqual(self.db().execute("SELECT COUNT(*) FROM alerts").fetchone()[0], 0)
 
 
+class TestBotnetGrouping(SecurityTestCase):
+    """Uma botnet testando contas de 150 IPs vira um alerta, não 150 na fila."""
+
+    def test_many_ips_become_one_alert_but_invasions_stay_per_ip(self):
+        from tests.test_detection import botnet
+        from tests.test_notify import compromise
+
+        lines = botnet(150) + compromise("203.0.113.66") + compromise("203.0.113.67")
+        self.client.post("/api/ingest", data="\n".join(lines), headers={"Authorization": f"Bearer {self.key}"})
+        self.admin.get("/alertas")
+        spray = self.db().execute("SELECT ip, ip_count FROM alerts WHERE app_id = ? AND type = 'ssh_spraying'",
+                                  (self.app_id,)).fetchall()
+        grouped = [r["ip_count"] for r in spray if r["ip"] == "*"]
+        self.assertEqual(len(grouped), 1)
+        self.assertGreaterEqual(grouped[0], 150)
+        self.assertFalse([r for r in spray if r["ip"].startswith("10.")], "nenhum alerta por IP da botnet")
+        invasions = {r[0] for r in self.db().execute("SELECT ip FROM alerts WHERE type = 'ssh_compromise'")}
+        self.assertTrue({"203.0.113.66", "203.0.113.67"} <= invasions)
+
+
 if __name__ == "__main__":
     unittest.main()

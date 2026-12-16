@@ -488,7 +488,7 @@ def forgot_password():
                            (user["id"], token_hash(token), time.time() + RESET_TTL))
                 db.commit()
                 link = mailer.external_url("auth.reset_password", token=token)
-                mailer.send(user["email"], "Criar uma senha nova no Log Analyzer", RESET_EMAIL.format(link=link))
+                mailer.send_later(user["email"], "Criar uma senha nova no Log Analyzer", RESET_EMAIL.format(link=link))
             sent = True      # mesma resposta exista a conta ou não: não revela quem tem cadastro
     return render_template("auth/forgot.html", sent=sent, error=error, email=email), status
 

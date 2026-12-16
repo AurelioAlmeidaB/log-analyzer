@@ -330,6 +330,7 @@ footer { color: var(--muted); font-size: 12.5px; margin-top: 24px; display: grid
         <p>Quem atacou, com que ferramenta e com qual resultado. Clique numa linha para ver o log daquele IP.</p>
       </div>
       <div class="table-wrap"><table id="attackers"></table></div>
+      <p id="attackers-note" class="muted" hidden></p>
     </section>
 
     <div class="grid-2">
@@ -492,6 +493,7 @@ footer { color: var(--muted); font-size: 12.5px; margin-top: 24px; display: grid
     const shown = a.users.slice(0, 3).join(", ") + (a.users.length > 3 ? " +" + (a.users.length - 3) : "");
     return h("span", null, nf.format(a.users.length), h("div", { class: "why mono" }, shown));
   };
+  if (D.attackers_note) { $("#attackers-note").textContent = D.attackers_note; $("#attackers-note").hidden = false; }
   $("#attackers").append(
     h("thead", null, h("tr", null,
       h("th", null, "IP"), h("th", null, "Risco"), h("th", { class: "num" }, L.failed),

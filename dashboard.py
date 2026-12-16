@@ -50,6 +50,7 @@ TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashbo
 # Acima disso o painel guarda só as linhas ligadas a ataques, e as mais recentes,
 # para o HTML não passar de alguns MB.
 MAX_EMBEDDED_LINES = 20_000
+MAX_EMBEDDED_ATTACKERS = 300     # uma botnet tem dezenas de milhares de IPs: a página mostra os mais graves
 
 # Qualquer linha de syslog: "<data> <host> <processo>[<pid>]: <mensagem>"
 SYSLOG_RE = re.compile(
@@ -376,7 +377,8 @@ def analyze_ssh_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
         ips = sorted({e["ip"] for e in evs})
         accounts.append({
             "name": user, "count": len(evs), "flags": flags,
-            "tip": f"{user}: {plural(len(evs), 'falha', 'falhas')}\nde {', '.join(ips)}"
+            "tip": f"{user}: {plural(len(evs), 'falha', 'falhas')}\nde {', '.join(ips[:10])}"
+                   + (f" e mais {len(ips) - 10}" if len(ips) > 10 else "")
                    + ("" if exists else "\nconta não existe no servidor"),
         })
 
@@ -889,10 +891,24 @@ def analyze(path: str, threshold: int = DEFAULT_THRESHOLD, kind: str = "auto") -
         return analyze_lines(f.read().splitlines(), kind=kind, threshold=threshold, source=path)
 
 
+def slim(data: dict) -> dict:
+    """O que a página precisa: os IPs mais graves (já vêm em ordem de risco) e os achados sem o detalhe
+    por IP, que só a triagem usa. Sem isso, 200 mil linhas de uma botnet viravam uma página de 57 MB."""
+    data = dict(data)
+    attackers = data.get("attackers", [])
+    if len(attackers) > MAX_EMBEDDED_ATTACKERS:
+        data["attackers"] = attackers[:MAX_EMBEDDED_ATTACKERS]
+        data["attackers_note"] = (f"Mostrando os {MAX_EMBEDDED_ATTACKERS} IPs mais graves de "
+                                  f"{len(attackers):,}".replace(",", ".") + ". A lista completa está no relatório JSON.")
+    data["findings"] = [{k: v for k, v in f.items() if k != "per_ip"} for f in data.get("findings", [])]
+    return data
+
+
 def render_html(data: dict, nonce: str | None = None, nav: dict | None = None) -> str:
     """HTML final. `nonce` e `nav` são usados pela aplicação web (CSP e link de volta)."""
     with open(TEMPLATE_PATH, encoding="utf-8") as f:
         template = f.read()
+    data = slim(data)
     if nav:
         data = {**data, "nav": nav}
     # Usuários, caminhos e linhas do log vêm do atacante: "<" escapado impede que

@@ -90,5 +90,26 @@ class TestAfterCompromise(unittest.TestCase):
         self.assertIn("ssh_account_change", found)
 
 
+def botnet(n_ips):
+    """Cada IP testa 3 contas uma vez: password spraying distribuído."""
+    return [f"Nov 22 10:{i // 60 % 60:02d}:{i % 60:02d} web01 sshd[{2000 + i}]: Failed password for invalid user "
+            f"u{i % 3} from 10.{i // 3 // 250}.{i // 3 % 250}.1 port {30000 + i} ssh2" for i in range(n_ips * 3)]
+
+
+class TestBigAttacks(unittest.TestCase):
+    def test_panel_keeps_the_worst_ips_and_drops_triage_detail(self):
+        import json
+
+        data = dashboard.analyze_lines(botnet(1000), kind="ssh")
+        spray = next(f for f in data["findings"] if f["type"] == "ssh_spraying")
+        self.assertEqual(len(spray["per_ip"]), 1000, "a triagem continua recebendo tudo")
+        page = dashboard.slim(data)
+        self.assertEqual(len(page["attackers"]), dashboard.MAX_EMBEDDED_ATTACKERS)
+        self.assertIn("300 IPs mais graves de 1.000", page["attackers_note"])
+        self.assertNotIn("per_ip", json.dumps(page["findings"]))
+        html = dashboard.render_html(data)
+        self.assertLess(len(html), 2_000_000)
+
+
 if __name__ == "__main__":
     unittest.main()

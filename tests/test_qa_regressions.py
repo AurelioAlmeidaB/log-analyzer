@@ -112,8 +112,9 @@ class TestQueuePagination(SecurityTestCase):
 
     def test_queue_is_paginated(self):
         _, key = self.new_app("Web", kind="web")
-        lines = [f'10.{i // 250}.{i % 250}.1 - - [27/Nov/2026:10:00:00 -0300] "GET /p?id=1%27%20OR%201=1-- HTTP/1.1" '
-                 f'500 1 "-" "x"' for i in range(620)]
+        # Arquivo sensível exposto é crítico: nunca é agrupado, um alerta por IP.
+        lines = [f'10.{i // 250}.{i % 250}.1 - - [27/Nov/2026:10:00:00 -0300] "GET /.env HTTP/1.1" '
+                 f'200 100 "-" "x"' for i in range(620)]
         self.client.post("/api/ingest", data="\n".join(lines), headers={"Authorization": f"Bearer {key}"})
         first = self.admin.get("/alertas").get_data(as_text=True)
         total = self.db().execute("SELECT COUNT(*) FROM alerts WHERE status = 'novo'").fetchone()[0]
