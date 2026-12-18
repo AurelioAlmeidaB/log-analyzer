@@ -30,6 +30,12 @@ class EmailTestCase(WebAppTestCase):
     def outbox(self):
         return self.app.extensions["outbox"]
 
+    def open_link(self, link, client=None):
+        """Abre o link do e-mail: o token vai para a sessão e a página fica sem ele no endereço."""
+        response = (client or self.client).get(link)
+        self.assertEqual(response.location, "/senha/nova")
+        return "/senha/nova"
+
     def reset_link(self):
         body = self.outbox()[-1].get_content()
         return urlparse(re.search(r"https?://\S+/senha/nova/\S+", body).group(0)).path
@@ -54,9 +60,9 @@ class TestPasswordReset(EmailTestCase):
     def test_link_sets_new_password_once_and_still_requires_2fa(self):
         self.ask_reset()
         link = self.reset_link()
-        response = self.post(link, {"password": NEW_PASSWORD, "confirm": NEW_PASSWORD})
+        response = self.post(self.open_link(link), {"password": NEW_PASSWORD, "confirm": NEW_PASSWORD})
         self.assertTrue(response.location.endswith("/entrar"))
-        self.assertEqual(self.post(link, {"password": "mais uma frase longa", "confirm": "mais uma frase longa"})
+        self.assertEqual(self.post("/senha/nova", {"password": "mais uma frase longa", "confirm": "mais uma frase longa"})
                          .status_code, 400)                                     # uso único
         old = self.post("/entrar", {"email": "maria@exemplo.com", "password": PASSWORD})
         self.assertIn("E-mail ou senha incorretos", old.get_data(as_text=True))
@@ -69,7 +75,7 @@ class TestPasswordReset(EmailTestCase):
         self.login("maria@exemplo.com", client=other, code_offset=1)
         self.assertEqual(other.get("/").status_code, 200)
         self.ask_reset()
-        self.post(self.reset_link(), {"password": NEW_PASSWORD, "confirm": NEW_PASSWORD})
+        self.post(self.open_link(self.reset_link()), {"password": NEW_PASSWORD, "confirm": NEW_PASSWORD})
         self.assertEqual(other.get("/").status_code, 302)
 
     def test_expired_link(self):
@@ -77,11 +83,11 @@ class TestPasswordReset(EmailTestCase):
         db = self.db()
         db.execute("UPDATE password_resets SET expires_at = ?", (time.time() - 1,))
         db.commit()
-        self.assertEqual(self.client.get(self.reset_link()).status_code, 400)
+        self.assertEqual(self.client.get(self.reset_link(), follow_redirects=True).status_code, 400)
 
     def test_weak_new_password_rejected(self):
         self.ask_reset()
-        html = self.post(self.reset_link(), {"password": "curta", "confirm": "curta"}).get_data(as_text=True)
+        html = self.post(self.open_link(self.reset_link()), {"password": "curta", "confirm": "curta"}).get_data(as_text=True)
         self.assertIn('class="alert error', html)
 
     def test_token_stored_only_as_hash(self):

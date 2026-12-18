@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Iscas{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Iscas</h1>
+  <p class="sub">Coisas falsas que só um invasor usaria. Ninguém honesto tem motivo para tocar nelas: qualquer uso é alerta, sem falso positivo.</p></div></div>
+
+{% if can_manage %}
+<section class="card">
+  <h2>Criar isca</h2>
+  <form method="post" action="{{ url_for('watch.create_canary') }}" class="stack field">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <fieldset class="plain"><legend><strong>Tipo</strong></legend>
+      <div class="radio-cards field">
+        <label><input type="radio" name="kind" value="credencial" checked>
+          <span><strong>Credencial isca</strong><span class="muted">Usuário e senha falsos para deixar num arquivo do servidor. Quem tentar entrar com eles leu o arquivo: está lá dentro. Vale para SSH, banco de dados e site. Crítico.</span></span></label>
+        <label><input type="radio" name="kind" value="url">
+          <span><strong>Endereço isca</strong><span class="muted">Um endereço que não existe, citado só no robots.txt ou num comentário do HTML. Quem for até ele está vasculhando o site. Alto.</span></span></label>
+      </div>
+    </fieldset>
+    <div><label for="label">Nome, para você saber onde ela está</label>
+      <input id="label" name="label" type="text" maxlength="80" required placeholder="Ex.: backup.env no servidor da loja"></div>
+    <div><button class="btn primary" type="submit">Criar isca</button></div>
+  </form>
+</section>
+{% endif %}
+
+{% for c in canaries %}
+<section class="card mt">
+  <div class="section-head">
+    <div><h2>{{ c.label }}</h2>
+      <p class="sub">{{ kinds[c.kind] }} · criada por {{ c.email or "conta excluída" }} {{ c.created_at|ago }}</p></div>
+    {% if c.triggered %}<span class="level-pill confirmada">Acionada {{ c.triggered }}× · última {{ c.last_triggered_at|ago }}</span>
+    {% else %}<span class="level-pill tentativa">Nunca acionada</span>{% endif %}
+  </div>
+  {% if can_manage %}
+  {% if c.kind == 'credencial' %}
+  <p class="field">Crie um arquivo com o conteúdo abaixo num lugar que um invasor procuraria (ex.: <code>/root/backup.env</code>, <code>/var/www/.env.bak</code>, <code>/home/deploy/acessos.txt</code>). <strong>Não crie esse usuário de verdade</strong>: ele não pode funcionar.</p>
+  <div class="copy field"><pre id="isca-{{ c.id }}"># Acesso ao servidor de backup (não apagar)
+BACKUP_HOST=10.0.0.20
+BACKUP_USER={{ c.token }}
+BACKUP_PASSWORD={{ c.secret }}</pre><button class="btn small" type="button" data-copy="isca-{{ c.id }}">Copiar</button></div>
+  <p class="hint">Qualquer tentativa de login com <code>{{ c.token }}</code> nos logs de qualquer aplicação desta organização (SSH, banco, site) dispara a isca.</p>
+  {% else %}
+  <p class="field">Ponha o endereço num lugar que só quem vasculha encontra, sem link para ele em nenhuma página:</p>
+  <div class="copy field"><pre id="isca-{{ c.id }}"># no robots.txt:
+Disallow: {{ c.token }}
+
+&lt;!-- num comentário do HTML da página inicial: --&gt;
+&lt;!-- painel antigo: {{ c.token }} --&gt;</pre><button class="btn small" type="button" data-copy="isca-{{ c.id }}">Copiar</button></div>
+  <p class="hint">Qualquer pedido para <code>{{ c.token }}</code> no log do site dispara a isca.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('watch.delete_canary', canary_id=c.id) }}" class="field" data-confirm="Excluir a isca {{ c.label }}? Tire o arquivo ou o endereço do servidor também.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn small danger" type="submit">Excluir isca</button>
+  </form>
+  {% else %}
+  <p class="hint field">Só administradores veem o conteúdo da isca: quanto menos gente souber qual é, melhor.</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="card mt empty"><h2>Nenhuma isca ainda</h2><p>Uma credencial isca em cada servidor é o jeito mais certeiro de saber que alguém entrou e está procurando senhas.</p></section>
+{% endfor %}
+
+<section class="card mt">
+  <h2>Arquivo isca (no agente)</h2>
+  <p class="sub field">Um arquivo que ninguém deveria abrir. O agente percebe quando ele é lido, pelo horário de acesso do Linux.</p>
+  <div class="copy field"><pre id="isca-arquivo">sudo sh -c 'echo "senhas antigas - não usar" > /root/senhas-antigas.txt'
+# no comando do agente (ou no ExecStart do serviço), acrescente:
+--isca /root/senhas-antigas.txt</pre><button class="btn small" type="button" data-copy="isca-arquivo">Copiar</button></div>
+  <ul class="how field">
+    <li>Tire o arquivo do backup e do antivírus: eles também leem arquivos e acionariam a isca.</li>
+    <li>Depois de investigar um acionamento, rearme com <code>sudo touch /root/senhas-antigas.txt</code>.</li>
+    <li>Não funciona em disco montado com <code>noatime</code>: o agente avisa se for o caso.</li>
+  </ul>
+</section>
+{% endblock %}

@@ -304,6 +304,35 @@ ALTER TABLE alerts ADD COLUMN reviewed_by INTEGER REFERENCES users(id) ON DELETE
 ALTER TABLE alerts ADD COLUMN reviewed_at TEXT;
 """
 
+# Versão 10: arquivos críticos vigiados pelo agente e iscas (watch.py).
+MIGRATIONS[10] = """
+CREATE TABLE file_events (
+    id     INTEGER PRIMARY KEY,
+    app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    path   TEXT NOT NULL,
+    change TEXT NOT NULL,                 -- criado, alterado, apagado, lida, isca_sumiu
+    detail TEXT NOT NULL DEFAULT '',      -- só nomes de conta e chaves públicas: nunca o conteúdo
+    at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_file_events_app ON file_events(app_id, id);
+ALTER TABLE apps ADD COLUMN fim_watched INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE apps ADD COLUMN fim_canaries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE apps ADD COLUMN fim_at TEXT;
+
+CREATE TABLE canaries (
+    id                INTEGER PRIMARY KEY,
+    org_id            INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    kind              TEXT NOT NULL CHECK (kind IN ('credencial', 'url')),
+    label             TEXT NOT NULL,
+    token             TEXT NOT NULL UNIQUE,     -- o texto que dispara a isca
+    secret            TEXT NOT NULL DEFAULT '',  -- senha falsa da credencial isca (não protege nada)
+    created_by        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    triggered         INTEGER NOT NULL DEFAULT 0,
+    last_triggered_at TEXT
+);
+"""
+
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:

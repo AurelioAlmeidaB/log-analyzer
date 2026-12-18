@@ -176,7 +176,7 @@ class TestUI(UITestCase):
         self.page.goto("/alertas")
         incident = self.page.locator(".incident-banner a").first.get_attribute("href")
         self.page.set_viewport_size({"width": 375, "height": 812})
-        for path in ("/", "/alertas", "/avisos", "/equipe", "/conta", f"/apps/{app_id}", "/guia", incident):
+        for path in ("/", "/alertas", "/avisos", "/equipe", "/conta", f"/apps/{app_id}", "/guia", "/iscas", incident):
             self.page.goto(path)
             width = self.page.evaluate("document.documentElement.scrollWidth")
             self.assertLessEqual(width, 375, f"{path} rola para o lado no celular")

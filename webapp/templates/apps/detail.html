@@ -65,19 +65,19 @@
     <h2>Monitorar o tempo todo</h2>
     <p class="sub">Rode o agente no servidor. Ele envia as linhas novas a cada 5 segundos e continua de onde parou.</p>
     <div class="copy"><pre id="agent-cmd">curl -fsSO {{ server }}/agent.py
-export LA_CHAVE="{{ new_key or 'cole-a-chave-da-aplicacao' }}"
-python3 agent.py --servidor {{ server }} --arquivo {{ log_hint }}</pre><button class="btn small" type="button" data-copy="agent-cmd">Copiar</button></div>
+read -rsp "Cole a chave da aplicação: " LA_CHAVE &amp;&amp; export LA_CHAVE &amp;&amp; echo
+python3 agent.py --servidor {{ server }} --arquivo {{ log_hint }}{% if app.kind == 'ssh' %} --vigiar{% endif %}</pre><button class="btn small" type="button" data-copy="agent-cmd">Copiar</button></div>
     {% if app.kind == 'ssh' %}<p class="hint">Para ler o auth.log sem sudo, coloque seu usuário no grupo adm: <code>sudo usermod -aG adm $USER</code> (depois saia e entre de novo).</p>
     <p class="hint"><strong>Sem /var/log/auth.log</strong> (Fedora, Arch, RHEL, Debian mínimo)? Troque <code>--arquivo {{ log_hint }}</code> por <code>--journald</code>: o agente lê o journal do systemd (sshd, sudo, su, useradd...). No serviço abaixo, troque também <code>SupplementaryGroups=adm</code> por <code>SupplementaryGroups=systemd-journal</code>.</p>{% endif %}
     {% if app.kind == 'db' %}<p class="hint"><strong>PostgreSQL:</strong> use o log dele (ex.: <code>/var/log/postgresql/postgresql-16-main.log</code>) e ligue <code>log_connections = on</code>, senão não dá para saber de onde veio cada tentativa. <strong>MySQL 8:</strong> <code>log_error_verbosity = 3</code> para gravar as senhas erradas. Logins aceitos no MySQL só aparecem no general log.</p>{% endif %}
     <details>
       <summary>Instalar como serviço (recomendado)</summary>
-      <p class="hint">O agente volta sozinho quando o servidor reinicia, roda sem ser root (só com leitura dos logs) e a chave fica num arquivo que só o root lê. Sem isso, cada reinício vira um alerta de agente parado.</p>
+      <p class="hint">O agente volta sozinho quando o servidor reinicia, roda sem ser root (só com leitura dos logs) e a chave fica num arquivo que só o root lê. Sem isso, cada reinício vira um alerta de agente parado. O comando pede a chave: colada assim, ela não aparece na tela nem fica no histórico do terminal.</p>
       {% set unit = "log-analyzer-agent-" ~ app.id %}
       <div class="copy field"><pre id="agent-service">sudo install -d /opt/log-analyzer
 sudo curl -fsSo /opt/log-analyzer/agent.py {{ server }}/agent.py
 sudo install -m 600 /dev/null /etc/{{ unit }}.env
-echo 'LA_CHAVE={{ new_key or "cole-a-chave-da-aplicacao" }}' | sudo tee /etc/{{ unit }}.env &gt;/dev/null
+read -rsp "Cole a chave da aplicação: " K; echo; printf 'LA_CHAVE=%s\n' "$K" | sudo tee /etc/{{ unit }}.env &gt;/dev/null; unset K
 sudo tee /etc/systemd/system/{{ unit }}.service &gt;/dev/null &lt;&lt;'FIM'
 [Unit]
 Description=Log Analyzer: agente da aplicação {{ app.id }}
@@ -85,17 +85,22 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/log-analyzer/agent.py --servidor {{ server }} --arquivo {{ log_hint }}
+ExecStart=/usr/bin/python3 /opt/log-analyzer/agent.py --servidor {{ server }} --arquivo {{ log_hint }}{% if app.kind == 'ssh' %} --vigiar{% endif %}
 EnvironmentFile=/etc/{{ unit }}.env
 Environment=XDG_STATE_HOME=%S
 StateDirectory=log-analyzer-agent
+StateDirectoryMode=0700
+UMask=0077
 DynamicUser=yes
 SupplementaryGroups=adm
 NoNewPrivileges=yes
 ProtectSystem=strict
-ProtectHome=yes
+{% if app.kind == 'ssh' %}# --vigiar: lê (só lê) os arquivos críticos, inclusive os do root; o conteúdo nunca sai daqui
+ProtectHome=read-only
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH{% else %}ProtectHome=yes
+CapabilityBoundingSet={% endif %}
 PrivateTmp=yes
-CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6
 Restart=always
 RestartSec=10
@@ -110,6 +115,23 @@ systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="butt
     {% if not server.startswith('https://') %}<p class="hint">Fora da sua máquina, use HTTPS: a chave e os logs viajam nesse endereço.</p>{% endif %}
   </section>
 </div>
+{% endif %}
+
+{% if app.kind == 'ssh' or app.fim_at %}
+<section class="card mt" id="arquivos">
+  <div class="section-head">
+    <div><h2>Arquivos críticos</h2>
+      <p class="sub">{% if app.fim_at %}Vigiando {{ app.fim_watched }} arquivo(s){% if app.fim_canaries %} e {{ app.fim_canaries }} isca(s){% endif %} · última conferência {{ app.fim_at|ago }}{% else %}Ainda não vigiados: o agente precisa da opção <code>--vigiar</code> (já está no serviço acima).{% endif %}</p></div>
+    <a class="btn small" href="{{ url_for('watch.canaries_page') }}">Iscas</a>
+  </div>
+  <p class="hint">passwd, shadow, sudoers, chaves SSH, cron, serviços, sshd_config e ld.so.preload, conferidos a cada 5 min. Só saem o caminho, o tipo de mudança e os nomes de conta e chaves públicas que mudaram: nunca o conteúdo.</p>
+  {% if file_events %}
+  <div class="table-wrap field"><table>
+    <thead><tr><th>Quando</th><th>Mudança</th></tr></thead>
+    <tbody>{% for e in file_events %}<tr><td class="nowrap">{{ e.at|ago }}</td><td class="small"><code>{{ e.detail }}</code></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% elif app.fim_at %}<p class="muted field">Nenhuma mudança desde que a vigilância começou.</p>{% endif %}
+</section>
 {% endif %}
 
 <section class="card mt">

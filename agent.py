@@ -17,6 +17,11 @@ Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+)
 - Avisa quando o log é zerado ou apagado, o jeito mais comum de esconder uma invasão.
 - Com --journald, lê o journal do systemd (sshd, sudo, su, useradd...) em vez de um
   arquivo: serve para distribuições que não gravam /var/log/auth.log.
+- Com --vigiar, confere a cada 5 min os arquivos que um invasor mexe para voltar depois
+  (passwd, shadow, sudoers, chaves SSH, cron, serviços, ld.so.preload) e avisa o que mudou.
+  Só saem o caminho, o hash e o que mudou de nomes de conta e de chaves públicas: nunca o
+  conteúdo dos arquivos (o shadow, por exemplo, nunca sai do servidor).
+- Com --isca, vigia um arquivo isca: quem o abrir (um invasor procurando senhas) é avisado.
 
 Prefira passar a chave pela variável LA_CHAVE: um argumento na linha de comando
 aparece para outros usuários em `ps`.
@@ -25,6 +30,8 @@ aparece para outros usuários em `ps`.
 from __future__ import annotations
 
 import argparse
+import base64
+import glob
 import hashlib
 import json
 import os
@@ -46,6 +53,15 @@ USER_AGENT = "log-analyzer-agent/1.2"
 JOURNAL_IDENTIFIERS = ("sshd", "sshd-session", "sudo", "su", "useradd", "usermod", "userdel", "passwd",
                        "chpasswd", "gpasswd")
 JOURNAL_SINCE = "-7d"           # na primeira vez, a última semana (com --do-fim, só o que vier depois)
+FIM_SECONDS = 300               # arquivos críticos conferidos a cada 5 min
+MAX_HASH_BYTES = 5 * 1024 * 1024
+# O que um invasor muda para continuar entrando (persistência) ou esconder o que faz (rootkit).
+WATCH_DEFAULT = (
+    "/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d/*",
+    "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*", "/root/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys",
+    "/etc/crontab", "/etc/cron.d/*", "/var/spool/cron/crontabs/*", "/etc/ld.so.preload", "/etc/rc.local",
+    "/etc/systemd/system/*.service", "/etc/profile.d/*", "/etc/pam.d/sshd", "/etc/hosts",
+)
 
 
 class InvalidKey(Exception):
@@ -82,10 +98,13 @@ def load_state(path: str) -> dict:
 
 
 def save_state(path: str, state: dict) -> None:
+    """Grava o estado só para o dono: ele guarda nomes de conta e chaves públicas vigiadas."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(state, f)
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)       # troca atômica: nunca fica meio escrito
 
 
@@ -217,6 +236,212 @@ def read_journal(state: dict, identifiers) -> tuple[list[str], dict]:
     return lines, new_state
 
 
+# --- Arquivos críticos e iscas -----------------------------------------------------------------
+
+
+def _key_fingerprints(text: str) -> dict[str, str]:
+    """{impressão SHA256 da chave pública: comentário} de um authorized_keys (como o ssh-keygen -l mostra)."""
+    keys = {}
+    for line in text.splitlines():
+        parts = line.strip().split()
+        for i, part in enumerate(parts):
+            if part.startswith(("ssh-", "ecdsa-", "sk-")) and i + 1 < len(parts):
+                try:
+                    blob = base64.b64decode(parts[i + 1], validate=True)
+                except ValueError:
+                    break
+                fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+                keys[fingerprint] = " ".join(parts[i + 2:])[:80]
+                break
+    return keys
+
+
+def _passwd_users(text: str) -> dict[str, int]:
+    users = {}
+    for line in text.splitlines():
+        fields = line.split(":")
+        if len(fields) >= 3 and fields[2].isdigit():
+            users[fields[0]] = int(fields[2])
+    return users
+
+
+def _expand(patterns) -> list[tuple[str, bool]]:
+    """(caminho, é de um padrão com *). Caminhos fixos entram mesmo sem existir: o aparecimento conta."""
+    paths = []
+    for pattern in patterns:
+        if glob.has_magic(pattern):
+            paths += [(p, True) for p in sorted(glob.glob(pattern))]
+        else:
+            paths.append((pattern, False))
+    return paths
+
+
+def file_snapshot(patterns, skip=()) -> dict:
+    """Retrato dos arquivos: hash, tamanho, dono e permissões. O conteúdo nunca sai daqui."""
+    snapshot = {}
+    for path, _ in _expand(patterns):
+        if path in skip:
+            continue
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            snapshot[path] = {"missing": True}
+            continue
+        except PermissionError:
+            snapshot[path] = {"noaccess": True}
+            continue
+        if not os.path.isfile(path):
+            continue
+        entry = {"size": st.st_size, "mtime": int(st.st_mtime), "mode": oct(st.st_mode & 0o7777), "uid": st.st_uid}
+        try:
+            with open(path, "rb") as f:
+                data = f.read(MAX_HASH_BYTES)
+            entry["h"] = hashlib.sha256(data).hexdigest()
+            text = data.decode("utf-8", errors="replace")
+            name = os.path.basename(path)
+            if path == "/etc/passwd" or name == "passwd":
+                entry["users"] = _passwd_users(text)
+            elif name == "authorized_keys":
+                entry["keys"] = _key_fingerprints(text)
+        except PermissionError:
+            entry["noread"] = True           # sem permissão: confere pelo tamanho e pela data
+        snapshot[path] = entry
+    return snapshot
+
+
+def file_changes(old: dict, new: dict) -> list[dict]:
+    """O que mudou entre dois retratos: arquivo criado, apagado ou alterado, com os detalhes úteis."""
+    changes = []
+    for path in sorted(set(old) | set(new)):
+        before, after = old.get(path), new.get(path)
+        gone_before = before is None or before.get("missing")
+        gone_after = after is None or after.get("missing")
+        if (before or {}).get("noaccess") or (after or {}).get("noaccess"):
+            continue
+        if gone_before and gone_after:
+            continue
+        if gone_before:
+            changes.append({"path": path, "change": "criado", "detail": _describe(None, after)})
+        elif gone_after:
+            changes.append({"path": path, "change": "apagado", "detail": {}})
+        elif _differs(before, after):
+            changes.append({"path": path, "change": "alterado", "detail": _describe(before, after)})
+    return changes
+
+
+def _differs(before: dict, after: dict) -> bool:
+    if before.get("h") and after.get("h"):
+        return before["h"] != after["h"] or before["mode"] != after["mode"] or before["uid"] != after["uid"]
+    return any(before.get(k) != after.get(k) for k in ("size", "mtime", "mode", "uid"))
+
+
+def _describe(before: dict | None, after: dict) -> dict:
+    """Nomes de conta e chaves públicas que entraram ou saíram, dono e permissões: nunca o conteúdo."""
+    before = before or {}
+    detail = {}
+    if "users" in after:
+        old_users = before.get("users", {})
+        detail["contas_novas"] = sorted(set(after["users"]) - set(old_users))[:20]
+        detail["contas_removidas"] = sorted(set(old_users) - set(after["users"]))[:20]
+        detail["uid0_novas"] = sorted(u for u, uid in after["users"].items()
+                                      if uid == 0 and old_users.get(u) != 0)[:20]
+    if "keys" in after:
+        old_keys = before.get("keys", {})
+        detail["chaves_novas"] = [f"{fp} {c}".strip() for fp, c in after["keys"].items() if fp not in old_keys][:20]
+        detail["chaves_removidas"] = [f"{fp} {c}".strip() for fp, c in old_keys.items() if fp not in after["keys"]][:20]
+    if before and before.get("mode") != after.get("mode"):
+        detail["permissoes"] = f"{before.get('mode')} → {after.get('mode')}"
+    if before and before.get("uid") != after.get("uid"):
+        detail["dono"] = f"uid {before.get('uid')} → {after.get('uid')}"
+    return {k: v for k, v in detail.items() if v}
+
+
+def _noatime(path: str) -> bool:
+    """O sistema de arquivos do caminho foi montado com noatime (aí a leitura da isca não aparece)?"""
+    try:
+        with open("/proc/mounts", encoding="utf-8") as f:
+            mounts = [line.split() for line in f]
+    except OSError:
+        return False
+    best, options = "", ""
+    for fields in mounts:
+        if len(fields) >= 4 and os.path.abspath(path).startswith(fields[1].rstrip("/") + "/") \
+                and len(fields[1]) > len(best):
+            best, options = fields[1], fields[3]
+    return "noatime" in options.split(",")
+
+
+def canary_reads(paths, state: dict) -> tuple[list[dict], dict]:
+    """Iscas lidas desde a última conferência, pelo horário de acesso (atime) do arquivo.
+
+    Com o relatime (padrão do Linux), a primeira leitura depois de o arquivo ser criado ou
+    modificado atualiza o atime. Depois de investigar, rearme a isca com `touch ARQUIVO`.
+    """
+    events, new_state = [], {}
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError as err:
+            events.append({"path": path, "change": "isca_sumiu", "detail": {"erro": err.strerror or str(err)}})
+            continue
+        new_state[path] = st.st_atime_ns
+        previous = state.get(path)
+        if previous is not None and st.st_atime_ns > previous and st.st_atime_ns > st.st_mtime_ns:
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_atime))
+            events.append({"path": path, "change": "lida", "detail": {"quando": when}})
+    return events, new_state
+
+
+def post_json(server: str, key: str, path: str, payload: dict, timeout: float = 20) -> dict:
+    request = urllib.request.Request(
+        server.rstrip("/") + path, data=json.dumps(payload).encode(), method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": USER_AGENT})
+    try:
+        with _OPENER.open(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as err:
+        if err.code == 401:
+            raise InvalidKey from err
+        if 300 <= err.code < 400:
+            raise RedirectRefused(err.headers.get("Location", "?")) from err
+        raise
+
+
+class FileWatch:
+    """Vigia arquivos críticos e iscas, e manda as mudanças ao Log Analyzer (só depois de entregar avança)."""
+
+    def __init__(self, server: str, key: str, patterns, canaries):
+        self.server, self.key = server, key
+        self.patterns, self.canaries = tuple(patterns), tuple(canaries)
+        self.state_path = state_file(server, "arquivos:" + ",".join(self.patterns + self.canaries))
+        self.state = load_state(self.state_path)
+        self.last = float("-inf")
+        for path in self.canaries:
+            if _noatime(path):
+                print(f"Aviso: {path} está num disco montado com noatime: a leitura da isca não fica registrada.",
+                      file=sys.stderr)
+
+    def due(self) -> bool:
+        return time.monotonic() - self.last >= FIM_SECONDS
+
+    def check(self) -> int:
+        """Confere e envia. Devolve quantas mudanças foram avisadas."""
+        snapshot = file_snapshot(self.patterns, skip=self.canaries) if self.patterns else {}
+        baseline = "files" not in self.state
+        changes = [] if baseline else file_changes(self.state["files"], snapshot)
+        reads, canary_state = canary_reads(self.canaries, self.state.get("canaries", {}))
+        changes += reads
+        post_json(self.server, self.key, "/api/arquivos",
+                  {"changes": changes, "watched": len([e for e in snapshot.values() if not e.get("missing")]),
+                   "canaries": len(self.canaries), "baseline": baseline})
+        self.state = {"files": snapshot, "canaries": canary_state}
+        save_state(self.state_path, self.state)
+        self.last = time.monotonic()
+        for change in changes:
+            print(f"Atenção: {change['path']} {change['change']}. Avisando o Log Analyzer.", file=sys.stderr)
+        return len(changes)
+
+
 def send(server: str, key: str, lines: list[str], timeout: float = 20,
          event: tuple[str, str] | None = None, heartbeat: int | None = None) -> int:
     """Envia as linhas (pode ser nenhuma: vira só sinal de vida). event: (tipo, detalhe) do arquivo."""
@@ -245,8 +470,10 @@ def send(server: str, key: str, lines: list[str], timeout: float = 20,
 
 
 def run(server: str, key: str, log_path: str | None, interval: float, once: bool, from_end: bool,
-        journald: tuple[str, ...] | None = None) -> int:
-    """Lê o arquivo `log_path`, ou o journal (journald = identificadores) se ele for dado."""
+        journald: tuple[str, ...] | None = None, watch: tuple[str, ...] = (), canaries: tuple[str, ...] = ()) -> int:
+    """Lê o arquivo `log_path`, ou o journal (journald = identificadores) se ele for dado.
+    Com `watch` ou `canaries`, também vigia arquivos críticos e iscas (FileWatch)."""
+    files = FileWatch(server, key, watch, canaries) if watch or canaries else None
     source = "journald:" + ",".join(journald) if journald else log_path
     state_path = state_file(server, source)
     state = load_state(state_path)
@@ -264,6 +491,8 @@ def run(server: str, key: str, log_path: str | None, interval: float, once: bool
     event = None                    # (tipo, detalhe) ainda não entregue ao servidor
     while True:
         try:
+            if files and files.due():
+                files.check()
             try:
                 if journald:
                     shrunk = None
@@ -336,6 +565,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="lê o journal do systemd (sshd, sudo, su, useradd...) em vez de um arquivo")
     parser.add_argument("--identificador", action="append", metavar="NOME",
                         help="com --journald: programa a ler (repita para vários; padrão: os do SSH)")
+    parser.add_argument("--vigiar", action="store_true",
+                        help="confere a cada 5 min arquivos críticos (passwd, sudoers, chaves SSH, cron...)")
+    parser.add_argument("--vigiar-arquivo", action="append", metavar="CAMINHO",
+                        help="mais um arquivo (ou padrão com *) para vigiar; repita para vários")
+    parser.add_argument("--isca", action="append", metavar="CAMINHO",
+                        help="arquivo isca: quem o abrir é avisado (crie o arquivo antes; rearme com touch)")
     parser.add_argument("--chave", help="chave da aplicação (prefira a variável LA_CHAVE)")
     parser.add_argument("--intervalo", type=float, default=5, help="segundos entre verificações (padrão: 5)")
     parser.add_argument("--uma-vez", action="store_true", help="envia o que houver de novo e sai")
@@ -347,6 +582,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("informe --arquivo ou --journald (um dos dois)")
     if args.intervalo < 1:
         parser.error("--intervalo precisa ser de pelo menos 1 segundo")
+    if args.chave:
+        print("Aviso: a chave em --chave aparece para outros usuários em `ps`. Prefira a variável LA_CHAVE.",
+              file=sys.stderr)
     key = args.chave or os.environ.get("LA_CHAVE", "")
     if not key:
         parser.error("informe a chave em LA_CHAVE (ou --chave)")
@@ -358,7 +596,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         journald = tuple(args.identificador or JOURNAL_IDENTIFIERS) if args.journald else None
-        return run(args.servidor, key, args.arquivo, args.intervalo, args.uma_vez, args.do_fim, journald)
+        watch = (WATCH_DEFAULT if args.vigiar else ()) + tuple(args.vigiar_arquivo or ())
+        return run(args.servidor, key, args.arquivo, args.intervalo, args.uma_vez, args.do_fim, journald,
+                   watch, tuple(os.path.abspath(p) for p in args.isca or ()))
     except KeyboardInterrupt:
         return 0
 

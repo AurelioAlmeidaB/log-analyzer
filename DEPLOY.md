@@ -88,15 +88,17 @@ Para cada amigo:
    - *Servidor Linux* para o `auth.log`, ou o journald em distribuições sem ele (Fedora, Arch, RHEL);
    - *Site ou API* para o log do nginx/Apache, com as detecções de WordPress;
    - *Banco de dados* para o log do MySQL, MariaDB ou PostgreSQL. No PostgreSQL, ligue `log_connections = on`.
-3. **Instalar o agente** no servidor dele: na página da aplicação, abra *Instalar como serviço* e copie os comandos. O agente:
-   - roda sem ser root e só com leitura dos logs;
+3. **Instalar o agente** no servidor dele: na página da aplicação, abra *Instalar como serviço* e copie os comandos. O comando pede a chave, que colada assim não fica no histórico do terminal. O agente:
+   - roda sem ser root e só com leitura dos logs (e dos arquivos críticos, com `--vigiar`);
    - volta sozinho quando o servidor reinicia;
    - dá sinal de vida a cada minuto;
-   - avisa se o log for zerado ou apagado.
-4. **Equipe → Convidar** o amigo:
+   - avisa se o log for zerado ou apagado;
+   - avisa se mudarem contas, sudo, chaves SSH, cron, serviços ou o `ld.so.preload`.
+4. **Crie uma credencial isca** (página *Iscas*) e deixe o arquivo dela no servidor do amigo. Se alguém tentar usá-la, é invasão com certeza.
+5. **Equipe → Convidar** o amigo:
    - *Administrador:* ele controla tudo;
    - *Analista SOC:* ele só vê e faz a triagem.
-5. **Avisos:** escolha a gravidade, ligue o Telegram e clique em **Enviar teste**.
+6. **Avisos:** escolha a gravidade, ligue o Telegram e clique em **Enviar teste**.
 
 ---
 
@@ -207,6 +209,9 @@ Na página da aplicação, **Conferir agora** confere o selo de integridade das 
 | Tráfego interceptado | HTTPS com certificado renovado sozinho; HSTS; o agente recusa redirecionamentos |
 | Contêiner comprometido | sem root, sistema de arquivos só leitura, sem capacidades extras; só o Caddy fica exposto |
 | Perder tudo | backup diário cifrado e conferido, copiado para fora da VPS |
+| Invasor deixar uma porta de volta | arquivos críticos vigiados a cada 5 min: conta com UID 0, chave nova do root e ld.so.preload são alerta crítico |
+| Invasor procurando senhas | credencial isca e arquivo isca: qualquer uso é invasão confirmada |
+| Vazar dados de alguém | tokens fora dos endereços e dos logs, nada em cache, avisos sem detalhe privado, dados velhos apagados sozinhos, exclusão da própria conta; um teste tenta todas as rotas como anônimo e como outra organização |
 | Alguém mexer no log guardado | selo de integridade encadeado em cada linha, conferido todo dia; se quebrar, alerta crítico |
 | O próprio Log Analyzer cair | sinal a cada 5 min para o Healthchecks.io, que avisa se parar; outro sinal para o backup |
 | Subir com configuração insegura | o site confere a configuração ao iniciar e recusa subir |

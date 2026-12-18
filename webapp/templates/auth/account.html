@@ -103,4 +103,15 @@
   </form>
   <p class="hint">Uma organização por cliente: as aplicações, os alertas, a equipe e os avisos de uma não aparecem para a outra.</p>
 </section>
+
+<section class="card mt" id="excluir">
+  <h2>Excluir minha conta</h2>
+  <p class="sub field">Apaga seu e-mail, senha, 2FA e sessões, e as organizações em que você está sozinho, com as aplicações, os logs e os alertas delas. Nas organizações com outras pessoas, os dados continuam com elas. Não dá para desfazer: baixe os dados antes (página Equipe), se precisar.</p>
+  <form method="post" action="{{ url_for('auth.delete_account') }}" class="stack field" data-confirm="Excluir sua conta para sempre?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div><label for="del-confirm">Digite EXCLUIR</label><input id="del-confirm" name="confirm" type="text" autocomplete="off" required></div>
+    <div><label for="del-password">Sua senha</label><input id="del-password" name="password" type="password" autocomplete="current-password" required></div>
+    <div><button class="btn danger" type="submit">Excluir minha conta</button></div>
+  </form>
+</section>
 {% endblock %}

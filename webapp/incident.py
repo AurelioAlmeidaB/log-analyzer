@@ -35,6 +35,10 @@ CONFIRMING = {
     "ssh_persistence": "Depois de entrar, mexeu em contas do servidor (conta criada, sudo, senha trocada ou root).",
     "web_webshell": "Um script do atacante rodou no servidor (webshell na pasta de uploads).",
     "web_sensitive_exposed": "O arquivo sensível foi entregue ao atacante (resposta 2xx com conteúdo).",
+    "file_critical": "Um arquivo do sistema mudou do jeito que um invasor faz para voltar (UID 0, chave do root, "
+                     "ld.so.preload).",
+    "canary_credential": "A credencial isca, que só existe num arquivo do servidor, foi usada: alguém leu o arquivo.",
+    "canary_file": "O arquivo isca foi aberto: alguém vasculhou o servidor atrás de senhas.",
 }
 LEVELS = {
     "confirmada": ("Invasão confirmada", "Há prova de que o atacante entrou e agiu. Siga o roteiro de resposta agora."),
@@ -349,6 +353,9 @@ def readiness(org_id: int) -> list[dict]:
         "SELECT COUNT(*) FROM alerts JOIN apps ON apps.id = alerts.app_id WHERE apps.org_id = ? "
         "AND alerts.severity = 'critico' AND alerts.status = 'resolvido' AND alerts.root_cause = ''",
         (org_id,)).fetchone()[0]
+    servers = [a for a in apps if a["kind"] == "ssh"]
+    unwatched = [a["name"] for a in servers if not a["fim_at"]]
+    canaries = db.execute("SELECT COUNT(*) FROM canaries WHERE org_id = ?", (org_id,)).fetchone()[0]
     checks = [
         ("Os avisos chegam a alguém", bool(recipients or telegram),
          f"{len(recipients)} pessoa(s) por e-mail" + (" e Telegram" if telegram else "")
@@ -367,6 +374,11 @@ def readiness(org_id: int) -> list[dict]:
          f"{stale} alerta(s) crítico(s) ainda sem ninguém" if stale else "ok", "alerts.index"),
         ("Toda invasão resolvida tem revisão", not unreviewed,
          f"{unreviewed} sem causa raiz registrada" if unreviewed else "ok", "alerts.index"),
+        ("Arquivos críticos vigiados nos servidores", bool(servers) and not unwatched,
+         "sem servidores SSH" if not servers else
+         ("sem --vigiar: " + ", ".join(unwatched) if unwatched else f"{len(servers)} servidor(es)"), "monitor.index"),
+        ("Pelo menos uma isca no lugar", canaries > 0,
+         f"{canaries} isca(s)" if canaries else "a isca é o alerta mais certeiro de invasão", "watch.canaries_page"),
     ]
     return [{"title": t, "ok": ok, "detail": d, "endpoint": e} for t, ok, d, e in checks]
 

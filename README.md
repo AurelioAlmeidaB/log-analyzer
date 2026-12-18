@@ -6,7 +6,7 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![328 testes](https://img.shields.io/badge/testes-328-2ea44f)
+![358 testes](https://img.shields.io/badge/testes-358-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
@@ -411,6 +411,9 @@ O agente (`agent.py`) usa só a biblioteca padrão e:
 | `--uma-vez` | envia o que houver de novo e sai |
 | `--do-fim` | na primeira execução, ignora o conteúdo antigo |
 | `--journald` | lê o journal do systemd em vez de um arquivo (servidores sem `/var/log/auth.log`: Fedora, Arch, RHEL, Debian mínimo) |
+| `--vigiar` | confere a cada 5 min os arquivos críticos (passwd, shadow, sudoers, chaves SSH, cron, serviços, ld.so.preload); só saem caminho, hash e nomes de conta e chaves que mudaram |
+| `--vigiar-arquivo CAMINHO` | mais um arquivo (ou padrão com `*`) para vigiar |
+| `--isca CAMINHO` | arquivo isca: quem o abrir é avisado (rearme com `touch`) |
 | `--identificador NOME` | com `--journald`: programa a ler (repita para vários; padrão: sshd, sudo, su, useradd, usermod, passwd...) |
 
 ### Triagem de alertas
@@ -522,6 +525,38 @@ Cada passo:
   - a tabela "é invasão ou só tentativa?";
   - o que fazer na hora, o que **não** fazer e o que deixar pronto antes de precisar.
 
+### Arquivos críticos e iscas
+
+O que os logs não mostram.
+
+**Arquivos críticos** (agente com `--vigiar`, já incluído no serviço dos servidores): a cada 5 minutos o agente confere
+
+- `passwd`, `shadow`, `group` e `sudoers`;
+- chaves SSH (`authorized_keys` do root e dos usuários);
+- `cron`, serviços do systemd e `sshd_config`;
+- `/etc/ld.so.preload`.
+
+| Mudança | Alerta |
+|---|---|
+| Conta nova com UID 0 (outro root), chave nova no `authorized_keys` do root, `/etc/ld.so.preload` criado (técnica de rootkit) | **crítico**, e a invasão fica *confirmada* |
+| Qualquer outra mudança: sudoers, chaves de usuários, cron, serviços, configuração do SSH | alto (pode ser manutenção: a equipe confirma) |
+
+**O conteúdo nunca sai do servidor:**
+
+- vão só o caminho, o tipo de mudança e, para `passwd` e `authorized_keys`, os nomes de conta e as impressões das chaves públicas que mudaram;
+- o `shadow` é conferido pelo hash ou pelo tamanho e pela data, nunca lido para fora;
+- no serviço, o agente ganha só a permissão de **ler** arquivos (`CAP_DAC_READ_SEARCH`), sem virar root.
+
+**Iscas** (página *Iscas*): coisas que só um invasor usaria. Qualquer uso é alerta, sem falso positivo.
+
+| Isca | Como funciona | Alerta |
+|---|---|---|
+| **Credencial isca** | usuário e senha falsos e aleatórios para deixar num arquivo do servidor (ex.: `/root/backup.env`). Alguém tentou entrar com eles (SSH, banco, site): leu o arquivo | crítico, invasão *confirmada* |
+| **Endereço isca** | caminho que não existe, citado só no `robots.txt` ou num comentário do HTML. Alguém foi até ele: está vasculhando o site | alto |
+| **Arquivo isca** | arquivo que ninguém deveria abrir (agente com `--isca`). O agente percebe a leitura pelo horário de acesso do Linux | crítico |
+
+Só administradores veem o texto das iscas: o analista sabe que elas existem, mas não quais são, e o texto também não vai no histórico nem nos avisos.
+
 ### Investigar um incidente
 
 Quando um amigo é atacado, o que estava no log precisa continuar valendo como prova.
@@ -547,6 +582,24 @@ Logs têm dados pessoais (IPs, nomes de usuário). Na página **Equipe**:
 - **Retenção:** escolha 30 dias, 90 dias, 180 dias, 1 ano ou sem prazo. As linhas mais antigas saem sozinhas, de hora em hora, e o selo continua fechando.
 - **Baixar todos os dados:** um `.zip` com membros, aplicações, alertas, histórico, atividade e logs, sem chaves, senhas ou tokens.
 - **Excluir a organização:** pede o nome e a senha e apaga tudo em cascata. As contas dos membros continuam.
+
+### Privacidade: o que nunca sai
+
+Uma ferramenta que guarda os logs dos seus amigos precisa provar que não vaza nada. Cada ponto abaixo tem teste automático:
+
+| Garantia | Como |
+|---|---|
+| **Outra organização não vê nem muda nada** | um teste percorre **todas as rotas** da aplicação (as futuras entram sozinhas) como anônimo e como usuário de outra organização, com os IDs da vítima: nenhum dado aparece e nada muda |
+| **Tokens fora do endereço** | o link de nova senha guarda o token na sessão e redireciona para `/senha/nova`; o log do Caddy troca tokens de convite e de nova senha por `[oculto]` e não grava `Cookie`, `Authorization` nem `Referer` |
+| **Nada em cache** | toda resposta, inclusive os `.zip` de evidências e de exportação, sai com `Cache-Control: no-store` (num computador emprestado, o próximo usuário não acha nada) |
+| **Avisos sem detalhe privado** | e-mail e Telegram (um serviço de fora) não levam nomes de conta, chaves, caminhos nem o texto das iscas: só o tipo do alerta, a aplicação e o link |
+| **Logs do servidor sem e-mail** | e-mails aparecem mascarados (`a***@exemplo.com`) |
+| **Chave do agente fora do histórico** | os comandos de instalação pedem a chave (`read -s`): ela não aparece na tela nem fica no `~/.bash_history`; `--chave` na linha de comando gera aviso (apareceria no `ps`) |
+| **Estado do agente só do dono** | arquivo `600`, pasta `700`, e `UMask=0077` no serviço |
+| **Dados velhos somem** | tentativas de login (1 dia), sessões vencidas, links de senha usados, convites vencidos (30 dias) e registro de atividade (1 ano) são apagados sozinhos |
+| **Excluir a própria conta** | em *Conta*: some o e-mail, a senha, o 2FA, as sessões e as organizações em que a pessoa estava sozinha, com tudo dentro |
+| **Repositório público limpo** | o histórico do Git inteiro foi conferido: nenhuma chave, token, senha, e-mail pessoal ou caminho da máquina; commits com o e-mail anônimo do GitHub; varredura de segredos do GitHub ligada; Dependabot para atualizações de segurança |
+| **Imagem Docker sem segredos** | nenhum `.env`, banco ou chave dentro da imagem; tudo entra por variável de ambiente na hora de rodar |
 
 ---
 
@@ -625,12 +678,12 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 328 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 358 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
 | Interface no navegador | Chromium de verdade (Playwright) cadastra com 2FA, envia log, abre o painel, faz a triagem, baixa evidências e confere as telas no celular; qualquer erro de JavaScript ou da CSP reprova |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**328 testes:**
+**358 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -646,6 +699,8 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_qa_regressions.py` | 10 | um teste para cada defeito achado na rodada de QA |
 | `test_log_types.py` | 18 | MySQL, MariaDB e PostgreSQL (formatos de data, IP no prefixo, rede interna), WordPress, journald com um `journalctl` falso (cursor, lotes, erros) |
 | `test_db_apps.py` | 4 | aplicação de banco de dados de ponta a ponta e a migração que a permite sem perder dados |
+| `test_watch.py` | 21 | arquivos críticos (UID 0, chave nova, ld.so.preload, arquivo sem permissão de leitura, conteúdo que nunca sai), iscas de credencial, endereço e arquivo, separação por organização |
+| `test_leaks.py` | 9 | todas as rotas como anônimo e como outra organização, sem cache, token fora do endereço, avisos sem detalhe privado, e-mail mascarado no log, excluir a própria conta, limpeza de dados velhos |
 | `test_incident.py` | 14 | veredito (provável, confirmada, sinais de cautela), fases e gráfico, passos do roteiro, invasão só fecha com revisão, relatório, invasões em andamento, prontidão, aviso de invasão confirmada |
 | `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
 | `test_evidence.py` | 21 | selo de integridade contra cada tipo de adulteração, pacote de evidências, linha do tempo de um IP, bloqueio |
@@ -750,6 +805,7 @@ webapp/
   integrity.py            selo de integridade encadeado das linhas recebidas
   evidence.py             pacote de evidências, tudo de um IP, comandos de bloqueio
   incident.py             resposta a incidentes: veredito, fases do ataque, roteiro, revisão, relatório, guia
+  watch.py                arquivos críticos vigiados pelo agente e iscas
   playbooks.py            roteiros de resposta por tipo de invasão (conter, investigar, erradicar, recuperar, aprender)
   privacy.py              retenção, exportação e exclusão dos dados da organização
   backup.py               backup cifrado: criar, conferir e restaurar
@@ -761,7 +817,7 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    328 testes (unittest)
+tests/                    358 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 sample_mysql.log, sample_postgres.log  logs de banco de dados de exemplo

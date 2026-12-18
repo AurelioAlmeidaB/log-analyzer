@@ -19,6 +19,7 @@ conseguir entregar, os alertas continuam pendentes e o envio é tentado de novo.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import urllib.request
@@ -50,6 +51,8 @@ DEFAULTS = {"min_severity": "critico", "email_enabled": 1, "telegram_token": Non
             "telegram_name": "", "silence_minutes": 30, "last_attempt_at": 0.0}
 INTEGRITY_TYPES = ("agent_silent", "log_cleared")
 INTEGRITY_IP = "-"            # alertas de integridade não têm IP de atacante
+# Alertas cujo detalhe (contas, chaves públicas, caminhos, iscas) fica só dentro do sistema.
+PRIVATE_DETAIL = {"file_critical", "file_changed", "canary_file", "canary_credential", "canary_url"}
 COOLDOWN = 300                # no máximo um resumo a cada 5 min por organização
 TICK = 30                     # o verificador roda a cada 30 s (ou na hora, quando chega alerta)
 MAX_ITEMS = 10                # alertas detalhados por mensagem; o resto vira "e mais N"
@@ -138,33 +141,49 @@ def _event(alert_id: int, kind: str, note: str, from_status: str | None = None, 
 
 def raise_integrity(app, kind: str, note: str, now: float | None = None) -> None:
     """Cria (ou repete) o alerta de integridade da aplicação e deixa o aviso pendente."""
+    raise_alert(app, kind, INTEGRITY_IP, note, now=now)
+
+
+def raise_alert(app, kind: str, ip: str, note: str, line_id: int | None = None, now: float | None = None) -> int:
+    """Alerta que não vem da análise do log (agente, arquivos, iscas): cria ou repete, e sempre avisa.
+
+    Um resolvido reabre; um falso positivo só registra a ocorrência. Devolve o id do alerta.
+    """
     now = now or time.time()
     db = get_db()
     info = REMEDIATION[kind]
     when = local_time(now)
-    row = db.execute("SELECT * FROM alerts WHERE app_id = ? AND type = ? AND ip = ?",
-                     (app["id"], kind, INTEGRITY_IP)).fetchone()
+    row = db.execute("SELECT * FROM alerts WHERE app_id = ? AND type = ? AND ip = ?", (app["id"], kind, ip)).fetchone()
     if row is None:
+        evidence = json.dumps([line_id] if line_id else [])
         cur = db.execute(
             "INSERT INTO alerts (app_id, type, ip, severity, title, occurrences, first_time, last_time, "
-            "evidence_ids, ip_count, ip_list, notify_reason) VALUES (?, ?, ?, ?, ?, 1, ?, ?, '[]', 0, '[]', 'novo')",
-            (app["id"], kind, INTEGRITY_IP, info["severity"], info["title"], when, when))
-        _event(cur.lastrowid, "criado", note, None, "novo")
+            "evidence_ids, ip_count, ip_list, notify_reason, last_line_id, status_line_id) "
+            "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 'novo', ?, ?)",
+            (app["id"], kind, ip, info["severity"], info["title"], when, when, evidence,
+             0 if ip == INTEGRITY_IP else 1, json.dumps([] if ip == INTEGRITY_IP else [ip]), line_id, line_id))
+        alert_id = cur.lastrowid
+        _event(alert_id, "criado", note, None, "novo")
     else:
+        alert_id = row["id"]
         status, reason = row["status"], "novo"
         if status == "resolvido":
             status, reason = "novo", "reaberto"
-            _event(row["id"], "reaberto", note, "resolvido", "novo")
+            _event(alert_id, "reaberto", note, "resolvido", "novo")
         elif status == "falso_positivo":       # a equipe já disse que isso é esperado: só registra
             reason = None
-            _event(row["id"], "ocorrencia", note + " (falso positivo: sem aviso)")
+            _event(alert_id, "ocorrencia", note + " (falso positivo: sem aviso)")
         else:
-            _event(row["id"], "ocorrencia", note)
-        db.execute("UPDATE alerts SET occurrences = occurrences + 1, last_time = ?, status = ?, "
+            _event(alert_id, "ocorrencia", note)
+        evidence = json.loads(row["evidence_ids"])
+        if line_id and line_id not in evidence:
+            evidence = (evidence + [line_id])[-8:]
+        db.execute("UPDATE alerts SET occurrences = occurrences + 1, last_time = ?, status = ?, evidence_ids = ?, "
                    "updated_at = CURRENT_TIMESTAMP, notify_reason = COALESCE(?, notify_reason) WHERE id = ?",
-                   (when, status, reason, row["id"]))
+                   (when, status, json.dumps(evidence), reason, alert_id))
     db.commit()
     wake()
+    return alert_id
 
 
 def agent_back(app, now: float | None = None) -> None:
@@ -235,7 +254,10 @@ def _item(alert) -> str:
     head = f"{ICONS[alert['severity']]} {SEVERITY_LABELS[alert['severity']]} · {alert['title']} · {alert['app_name']}"
     if alert["notify_reason"] == "reaberto":
         head += " (reaberto: aconteceu de novo depois de resolvido)"
-    if alert["ip"] == INTEGRITY_IP:
+    if alert["type"] in PRIVATE_DETAIL:
+        # Nomes de conta, chaves e iscas não saem para o e-mail nem para o Telegram.
+        detail = "Detalhes no Log Analyzer (não vão no aviso para não sair do sistema)."
+    elif alert["ip"] == INTEGRITY_IP:
         detail = _last_note(alert["id"])
     else:
         origin = (f"{alert['ip_count']} IPs" if alert["ip"] == "*" else f"IP {alert['ip']}")

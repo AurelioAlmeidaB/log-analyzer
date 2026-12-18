@@ -21,7 +21,7 @@ from flask import Flask, abort, current_app, flash, g, redirect, request, sessio
 
 from .db import get_db
 
-CSRF_EXEMPT = {"monitor.ingest"}   # a API usa chave no cabeçalho, não cookie de sessão
+CSRF_EXEMPT = {"monitor.ingest", "watch.report_files"}   # API do agente: usa a chave no cabeçalho, não cookie
 
 SESSION_IDLE = 2 * 3600            # sem uso por 2 h: precisa entrar de novo
 SESSION_MAX = 12 * 3600            # no máximo 12 h, mesmo usando
@@ -84,8 +84,12 @@ def _security_headers(response):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if current_app.config["SESSION_COOKIE_SECURE"]:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    if response.mimetype in ("text/html", "application/json"):
-        response.headers["Cache-Control"] = "no-store"   # dados não ficam em cache
+    if request.endpoint != "static":
+        # Nada com dado fica em cache: nem página, nem JSON, nem os .zip de evidências e de
+        # exportação (num computador emprestado, o próximo usuário não vê nada no cache).
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     return response
 
 

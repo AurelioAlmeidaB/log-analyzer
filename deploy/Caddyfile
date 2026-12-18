@@ -8,6 +8,14 @@
 	reverse_proxy app:8000
 	log {
 		output stdout
-		format console
+		# O log de acesso não guarda segredos: tokens de convite e de nova senha viram [oculto]
+		# (no caminho e no ?next=), e Cookie/Authorization o Caddy já esconde sozinho.
+		format filter {
+			wrap console
+			fields {
+				request>uri regexp "(convite|senha/nova)(/|%2[Ff])[^/?&#]+" "${1}${2}[oculto]"
+				request>headers>Referer delete
+			}
+		}
 	}
 }

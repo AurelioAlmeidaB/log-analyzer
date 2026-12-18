@@ -65,6 +65,9 @@ AUDIT_LABELS = {
     "incidente_passo_desfeito": "desmarcou o passo da resposta ao incidente",
     "incidente_revisado": "escreveu a revisão do incidente",
     "incidente_relatorio": "gerou o relatório do incidente",
+    "isca_criada": "criou a isca",
+    "conta_excluida": "uma conta foi excluída:",
+    "isca_excluida": "excluiu a isca",
 }
 
 

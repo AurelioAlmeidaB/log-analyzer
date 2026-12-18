@@ -353,6 +353,38 @@ def account():
                            sessions=sessions, current_session=current)
 
 
+@bp.route("/conta/excluir", methods=["POST"])
+@login_required
+def delete_account():
+    """Excluir a própria conta (LGPD): some o e-mail, a senha, o 2FA, as sessões e as organizações em
+    que a pessoa estava sozinha, com tudo dentro. Onde há outras pessoas, a organização continua."""
+    user = g.user
+    if request.form.get("confirm", "").strip() != "EXCLUIR" or not _check_password(
+            user["password_hash"], request.form.get("password", "")):
+        flash("Para excluir a conta, digite EXCLUIR e a sua senha.", "error")
+        return redirect(url_for("auth.account") + "#excluir")
+    db = get_db()
+    orgs = db.execute("SELECT m.org_id, m.role, orgs.name, (SELECT COUNT(*) FROM memberships x WHERE x.org_id = m.org_id) "
+                      "AS members, (SELECT COUNT(*) FROM memberships x WHERE x.org_id = m.org_id AND x.role = 'admin') "
+                      "AS admins FROM memberships m JOIN orgs ON orgs.id = m.org_id WHERE m.user_id = ?",
+                      (user["id"],)).fetchall()
+    blocked = [o["name"] for o in orgs if o["members"] > 1 and o["role"] == "admin" and o["admins"] == 1]
+    if blocked:
+        flash("Você é o único administrador de " + ", ".join(blocked) + ". Promova outra pessoa a administrador "
+              "(página Equipe) antes de excluir a conta.", "error")
+        return redirect(url_for("auth.account") + "#excluir")
+    alone = [o["org_id"] for o in orgs if o["members"] == 1]
+    for org_id in alone:
+        db.execute("DELETE FROM orgs WHERE id = ?", (org_id,))         # apps, logs, alertas... em cascata
+    db.execute("INSERT INTO audit_events (org_id, user_id, action, detail, ip) VALUES (NULL, NULL, 'conta_excluida', ?, ?)",
+               (f"{len(alone)} organização(ões) só dela excluída(s)", client_ip()))
+    db.execute("DELETE FROM users WHERE id = ?", (user["id"],))       # sessões, códigos e participações em cascata
+    db.commit()
+    session.clear()
+    flash("Sua conta foi excluída, com os dados que eram só seus.")
+    return redirect(url_for("auth.login"))
+
+
 @bp.route("/conta/senha", methods=["POST"])
 @login_required
 def change_password():
@@ -487,14 +519,26 @@ def forgot_password():
                 db.execute("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
                            (user["id"], token_hash(token), time.time() + RESET_TTL))
                 db.commit()
-                link = mailer.external_url("auth.reset_password", token=token)
+                link = mailer.external_url("auth.reset_link", token=token)
                 mailer.send_later(user["email"], "Criar uma senha nova no Log Analyzer", RESET_EMAIL.format(link=link))
             sent = True      # mesma resposta exista a conta ou não: não revela quem tem cadastro
     return render_template("auth/forgot.html", sent=sent, error=error, email=email), status
 
 
-@bp.route("/senha/nova/<token>", methods=["GET", "POST"])
-def reset_password(token: str):
+@bp.route("/senha/nova/<token>")
+def reset_link(token: str):
+    """O link do e-mail: guarda o token na sessão e tira ele do endereço.
+
+    Endereço com token fica no histórico do navegador e no log de acesso do proxy; daqui
+    em diante a página é /senha/nova, sem nada secreto na URL.
+    """
+    session["reset_token"] = token[:200]
+    return redirect(url_for("auth.reset_password"))
+
+
+@bp.route("/senha/nova", methods=["GET", "POST"])
+def reset_password():
+    token = session.get("reset_token", "")
     db = get_db()
     reset = db.execute(
         "SELECT password_resets.*, users.email FROM password_resets JOIN users ON users.id = password_resets.user_id "

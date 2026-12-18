@@ -386,6 +386,75 @@ REMEDIATION = {
             "sudo journalctl --since '2 hours ago' | grep -iE 'sshd|sudo'",
         ],
     },
+    "file_critical": {
+        "title": "Mudança perigosa em arquivo do sistema",
+        "severity": "critico",
+        "why": ("Conta nova com UID 0 (outro root), chave nova no authorized_keys do root ou /etc/ld.so.preload "
+                "criado (técnica de rootkit para esconder processos). É assim que um invasor garante que volta."),
+        "steps": [
+            "Trate como invasão: guarde as evidências e isole o servidor se ele pode estar dentro.",
+            "Confira o arquivo apontado no alerta e desfaça a mudança se ninguém da equipe a fez.",
+            "Remova a conta com UID 0, a chave desconhecida ou o /etc/ld.so.preload (e a biblioteca que ele carrega).",
+            "Siga o roteiro de invasão de servidor: senhas, contas, cron e serviços.",
+        ],
+        "commands": [
+            "awk -F: '$3 == 0' /etc/passwd                 # só o root deveria aparecer",
+            "sudo cat /root/.ssh/authorized_keys | ssh-keygen -lf -",
+            "cat /etc/ld.so.preload; ls -la /etc/ld.so.preload",
+        ],
+    },
+    "file_changed": {
+        "title": "Arquivo crítico alterado no servidor",
+        "severity": "alto",
+        "why": ("Mudou um arquivo que controla quem entra e o que roda: contas, sudo, chaves SSH, cron, serviços ou "
+                "a configuração do SSH. Pode ser manutenção; se ninguém da equipe fez, é a porta de volta de um invasor."),
+        "steps": [
+            "Pergunte à equipe quem mudou o arquivo e por quê (a hora está no alerta).",
+            "Se foi manutenção, marque como resolvido com uma nota: uma próxima mudança reabre o alerta.",
+            "Se ninguém fez, trate como invasão: veja quem entrou no servidor nessa hora.",
+        ],
+        "commands": [
+            "sudo ls -la --time-style=full-iso ARQUIVO",
+            "last -i | head -20                          # quem estava no servidor",
+            "sudo journalctl --since '1 hour ago' | grep -iE 'sudo|sshd'",
+        ],
+    },
+    "canary_credential": {
+        "title": "Isca acionada: credencial falsa usada",
+        "severity": "critico",
+        "why": ("Alguém tentou entrar com o usuário da credencial isca, que só existe dentro de um arquivo no seu "
+                "servidor. Para saber esse nome, a pessoa leu o arquivo: está (ou esteve) lá dentro."),
+        "steps": [
+            "Trate como invasão confirmada: guarde as evidências e bloqueie o IP.",
+            "Descubra como o arquivo foi lido: quem tem acesso ao servidor, backups expostos, falha no site.",
+            "Troque as senhas de verdade que estavam no mesmo servidor ou perto da isca.",
+            "Depois de limpar, crie uma isca nova (a antiga já foi descoberta).",
+        ],
+        "commands": [],
+    },
+    "canary_file": {
+        "title": "Isca acionada: arquivo isca aberto",
+        "severity": "critico",
+        "why": ("O arquivo isca foi aberto. Ninguém tem motivo para abri-lo: quem abre está vasculhando o servidor "
+                "atrás de senhas. Cuidado só com backup e antivírus, que também leem arquivos."),
+        "steps": [
+            "Veja quem estava no servidor na hora em que o arquivo foi aberto.",
+            "Se não foi um backup ou antivírus, trate como invasão: guarde as evidências e siga o roteiro.",
+            "Rearme a isca depois de investigar: sudo touch ARQUIVO.",
+        ],
+        "commands": ["last -i | head -20", "sudo ausearch -f ARQUIVO   # se o auditd estiver ligado"],
+    },
+    "canary_url": {
+        "title": "Isca acionada: endereço escondido visitado",
+        "severity": "alto",
+        "why": ("Alguém foi até o endereço isca, que não existe e só aparece no robots.txt ou num comentário do HTML. "
+                "É um robô ou pessoa vasculhando o site atrás de áreas escondidas."),
+        "steps": [
+            "Bloqueie o IP: ele está mapeando o site para atacar.",
+            "Confira os outros alertas desse IP (botão Tudo deste IP).",
+        ],
+        "commands": [],
+    },
     "log_tampered": {
         "title": "Log adulterado no Log Analyzer",
         "severity": "critico",

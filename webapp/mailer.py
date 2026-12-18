@@ -43,6 +43,12 @@ def init_app(app: Flask) -> None:
     app.extensions["outbox"] = []          # o que foi "enviado" nos testes e no modo console
 
 
+def masked(address: str) -> str:
+    """ana@exemplo.com -> a***@exemplo.com: o log do servidor não guarda o e-mail das pessoas."""
+    name, _, domain = address.partition("@")
+    return f"{name[:1]}***@{domain}" if domain else "***"
+
+
 def _dev_mode() -> bool:
     return current_app.testing or current_app.config["MAIL_CONSOLE"] or current_app.debug
 
@@ -98,7 +104,7 @@ def send(to: str, subject: str, body: str) -> bool:
             if cfg["MAIL_CONSOLE"]:
                 print(f"\n----- e-mail para {to} -----\nAssunto: {subject}\n\n{body}\n-----\n", flush=True)
             return True
-        current_app.logger.warning("E-mail para %s não enviado: SMTP não configurado (LA_SMTP_HOST).", to)
+        current_app.logger.warning("E-mail para %s não enviado: SMTP não configurado (LA_SMTP_HOST).", masked(to))
         return False
 
     try:
@@ -114,5 +120,5 @@ def send(to: str, subject: str, body: str) -> bool:
             server.send_message(message)
         return True
     except (smtplib.SMTPException, OSError) as err:
-        current_app.logger.error("Falha ao enviar e-mail para %s: %s", to, err)
+        current_app.logger.error("Falha ao enviar e-mail para %s: %s", masked(to), type(err).__name__)
         return False

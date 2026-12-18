@@ -205,6 +205,25 @@ PLAYBOOKS = {
             "aprender": [ROOT_CAUSE],
         },
     },
+    "isca": {
+        "title": "Isca acionada",
+        "phases": {
+            "conter": [PRESERVE, BLOCK],
+            "investigar": [
+                SEE_IP,
+                step("como_leu", "Descubra como a isca foi encontrada: quem tem acesso ao servidor, backup exposto, "
+                                 "falha no site, arquivo esquecido num repositório.",
+                     ["last -i | head -20", "sudo ls -la --time-style=full-iso CAMINHO_DA_ISCA"]),
+                step("vizinhos", "Veja o que mais estava perto da isca: os mesmos olhos viram as senhas de verdade."),
+            ],
+            "erradicar": [
+                step("trocar_reais", "Troque as senhas e chaves reais que estavam no mesmo servidor ou pasta."),
+                step("nova_isca", "Depois de limpar, crie uma isca nova: a antiga já foi descoberta."),
+            ],
+            "recuperar": [WATCH],
+            "aprender": [ROOT_CAUSE, LGPD],
+        },
+    },
     "geral": {
         "title": "Incidente",
         "phases": {
@@ -225,6 +244,10 @@ FOR_TYPE = {
     "web_login_compromise": "acesso_site",
     "db_compromise": "acesso_banco",
     "log_tampered": "adulteracao",
+    "file_critical": "acesso_servidor",
+    "canary_credential": "isca",
+    "canary_file": "isca",
+    "canary_url": "isca",
 }
 
 

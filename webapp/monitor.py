@@ -73,10 +73,16 @@ def _store_lines(app_id: int, lines: list[str], source: str) -> int:
         return 0
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")       # trava a escrita já: a cadeia de selos não pode bifurcar
+    before = db.execute("SELECT COALESCE(MAX(id), 0) FROM log_lines").fetchone()[0]
     integrity.store(db, app_id, clean, source)
     integrity.trim(db, app_id, MAX_LINES_PER_APP)
     db.execute("UPDATE apps SET version = version + 1, last_received_at = CURRENT_TIMESTAMP WHERE id = ?", (app_id,))
     db.commit()
+    from . import watch
+
+    new_rows = db.execute("SELECT id, line FROM log_lines WHERE app_id = ? AND id > ? ORDER BY id",
+                          (app_id, before)).fetchall()
+    watch.check_lines(db.execute("SELECT * FROM apps WHERE id = ?", (app_id,)).fetchone(), new_rows)
     return len(clean)
 
 
@@ -140,6 +146,8 @@ def _detail(app, new_key: str | None = None):
     return render_template("apps/detail.html", app=app, kinds=KINDS, line_count=count, new_key=new_key,
                            server=server, log_hint=LOG_HINT[app["kind"]],
                            summary=summary, status=agent_status(app), open_alerts=open_alerts,
+                           file_events=db.execute("SELECT * FROM file_events WHERE app_id = ? ORDER BY id DESC LIMIT 10",
+                                                  (app["id"],)).fetchall(),
                            status_labels=STATUS_LABELS)
 
 
@@ -309,14 +317,21 @@ def agent_script():
                      download_name="agent.py")
 
 
+def app_for_key(auth: str):
+    """A aplicação dona da chave do cabeçalho "Authorization: Bearer <chave>", ou None."""
+    key = auth[7:].strip() if auth.startswith("Bearer ") else ""
+    if not key:
+        return None
+    key_hash = hashlib.sha256(key.encode()).hexdigest()
+    app = get_db().execute("SELECT * FROM apps WHERE api_key_hash = ?", (key_hash,)).fetchone()
+    return app if app is not None and hmac.compare_digest(app["api_key_hash"], key_hash) else None
+
+
 @bp.route("/api/ingest", methods=["POST"])
 def ingest():
     """Recebe linhas do agente. Autenticação: Authorization: Bearer <chave da aplicação>."""
-    auth = request.headers.get("Authorization", "")
-    key = auth[7:].strip() if auth.startswith("Bearer ") else ""
-    key_hash = hashlib.sha256(key.encode()).hexdigest()
-    app = get_db().execute("SELECT * FROM apps WHERE api_key_hash = ?", (key_hash,)).fetchone() if key else None
-    if app is None or not hmac.compare_digest(app["api_key_hash"], key_hash):
+    app = app_for_key(request.headers.get("Authorization", ""))
+    if app is None:
         return jsonify(erro="chave inválida"), 401
     lines = request.get_data(cache=False).decode("utf-8", errors="replace").splitlines()
     if len(lines) > MAX_INGEST_LINES:

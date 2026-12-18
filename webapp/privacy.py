@@ -38,6 +38,7 @@ def apply_retention(now: float | None = None, force: bool = False) -> int:
         return 0
     _last_run = now
     db = get_db()
+    prune(now)
     removed = 0
     for app in db.execute("SELECT apps.id, orgs.retention_days FROM apps JOIN orgs ON orgs.id = apps.org_id "
                           "WHERE orgs.retention_days > 0").fetchall():
@@ -52,6 +53,23 @@ def apply_retention(now: float | None = None, force: bool = False) -> int:
         db.commit()
         removed += count
     return removed
+
+
+AUDIT_KEEP_DAYS = 365
+
+
+def prune(now: float) -> None:
+    """Minimização (LGPD): apaga o que já não serve para nada e tem IP ou e-mail de alguém."""
+    from .security import SESSION_IDLE, SESSION_MAX
+
+    db = get_db()
+    db.execute("DELETE FROM auth_failures WHERE at < ?", (now - 86400,))           # o limite olha 1 h para trás
+    db.execute("DELETE FROM user_sessions WHERE last_seen < ? OR created_at < ?",
+               (now - SESSION_IDLE, now - SESSION_MAX))                               # sessões vencidas
+    db.execute("DELETE FROM password_resets WHERE expires_at < ? OR used_at IS NOT NULL", (now - 86400,))
+    db.execute("DELETE FROM invitations WHERE accepted_at IS NULL AND expires_at < ?", (now - 30 * 86400,))
+    db.execute("DELETE FROM audit_events WHERE at < datetime(?, 'unixepoch', ?)", (now, f"-{AUDIT_KEEP_DAYS} days"))
+    db.commit()
 
 
 @bp.route("/organizacao/retencao", methods=["POST"])

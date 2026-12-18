@@ -140,7 +140,7 @@ class TestOverviewAndGuide(IncidentTestCase):
         html = self.admin.get("/guia").get_data(as_text=True)
         self.assertIn("Prontidão de", html)
         self.assertIn("e-mail", html)
-        self.assertRegex(html, r'<span class="score">\d de 7</span>')
+        self.assertRegex(html, r'<span class="score">\d de 9</span>')
         self.assertIn("sem agente (só upload)", html)
         self.ingest(headers={"X-LA-Heartbeat": "60"})
         self.assertNotIn("sem agente (só upload)", self.admin.get("/guia").get_data(as_text=True))
