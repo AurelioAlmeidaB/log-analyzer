@@ -61,6 +61,10 @@ AUDIT_LABELS = {
     "retencao_alterada": "mudou a retenção dos logs para",
     "dados_exportados": "exportou todos os dados da organização",
     "organizacao_excluida": "excluiu a organização",
+    "incidente_passo": "fez o passo da resposta ao incidente",
+    "incidente_passo_desfeito": "desmarcou o passo da resposta ao incidente",
+    "incidente_revisado": "escreveu a revisão do incidente",
+    "incidente_relatorio": "gerou o relatório do incidente",
 }
 
 

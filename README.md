@@ -6,7 +6,7 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![313 testes](https://img.shields.io/badge/testes-313-2ea44f)
+![328 testes](https://img.shields.io/badge/testes-328-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
@@ -470,6 +470,58 @@ flowchart LR
 - **Arquivo enviado à mão não avisa:** quem enviou já está vendo o resultado.
 - **Telegram:** cada organização usa o próprio bot (@BotFather). O token fica cifrado no banco e não volta para a tela. A mensagem leva o nome da aplicação, o ataque e o IP, nunca linhas do log.
 
+### Responder a uma invasão
+
+Todo alerta crítico abre uma **página de resposta ao incidente**, que responde sem rodeios as três perguntas da hora do susto.
+
+**1. É invasão mesmo?** Um veredito em destaque, com os sinais que levaram a ele:
+
+| Veredito | Quando |
+|---|---|
+| **Invasão confirmada** | há prova de ação lá dentro: conta criada, `sudo` ou root depois do login, webshell rodando, arquivo sensível baixado |
+| **Invasão provável** | login aceito depois de várias senhas erradas seguidas do mesmo IP |
+| **Log adulterado** | o selo de integridade das linhas guardadas quebrou |
+| **Tentativa de ataque** | ataques sem sucesso |
+
+- **Sinais a favor:** ritmo de máquina ("uma tentativa a cada 1,0 s: ninguém digita tão rápido"), ferramenta reconhecida (Hydra), contas testadas, sessão aberta, o mesmo IP em outras aplicações.
+- **Sinais que pedem cautela:** IP da rede interna, ritmo humano, alerta já marcado como falso positivo.
+
+**2. O que aconteceu?** As fases do ataque lado a lado, cada uma com as linhas do log:
+
+- reconhecimento;
+- tentativas;
+- **acesso**;
+- **depois de entrar**.
+
+Um gráfico mostra as tentativas no tempo, com uma marca vermelha no login aceito: a "subida" de barras seguida da marca é o desenho do brute force que deu certo.
+
+**3. O que eu faço agora?** Um roteiro de resposta para cada tipo de invasão, nas fases do NIST SP 800-61: **conter, investigar, erradicar, recuperar e aprender**. Há roteiros para:
+
+- servidor (SSH);
+- webshell;
+- arquivo vazado;
+- conta do site;
+- banco de dados;
+- log adulterado.
+
+Cada passo:
+
+- traz os comandos prontos e atalhos (baixar evidências, tudo do IP, bloquear, avisos);
+- fica registrado com quem fez e quando, com uma barra de progresso;
+- quando é o primeiro marcado, o alerta passa para *em análise*.
+
+**Boas práticas que o sistema cobra:**
+
+- **Revisão pós-incidente:** causa raiz, lições e se houve dados pessoais expostos (com o lembrete da LGPD: 3 dias úteis para avaliar a comunicação à ANPD).
+- **Uma invasão só pode ser marcada como resolvida com a causa raiz registrada:** sem saber por onde entrou, a porta continua aberta.
+- **Relatório do incidente** pronto para imprimir ou salvar em PDF, com o veredito, as fases, os passos feitos, a revisão e o histórico, para entregar ao dono do servidor.
+- **Invasões em andamento** no topo das listas de alertas e de aplicações, a pior primeiro. Login e conta criada pelo mesmo IP aparecem como uma invasão só.
+- **Aviso mais claro:** quando há prova, o e-mail e o Telegram começam com *INVASÃO CONFIRMADA* e o link leva direto à página de resposta.
+- **Guia** (no menu):
+  - a **prontidão** da organização, conferida nos dados: avisos chegando, mais de uma pessoa avisada, teste feito, agentes dando sinal, selo intacto, invasões sem resposta, revisões feitas;
+  - a tabela "é invasão ou só tentativa?";
+  - o que fazer na hora, o que **não** fazer e o que deixar pronto antes de precisar.
+
 ### Investigar um incidente
 
 Quando um amigo é atacado, o que estava no log precisa continuar valendo como prova.
@@ -573,12 +625,12 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 313 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 328 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
 | Interface no navegador | Chromium de verdade (Playwright) cadastra com 2FA, envia log, abre o painel, faz a triagem, baixa evidências e confere as telas no celular; qualquer erro de JavaScript ou da CSP reprova |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**313 testes:**
+**328 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -594,10 +646,11 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_qa_regressions.py` | 10 | um teste para cada defeito achado na rodada de QA |
 | `test_log_types.py` | 18 | MySQL, MariaDB e PostgreSQL (formatos de data, IP no prefixo, rede interna), WordPress, journald com um `journalctl` falso (cursor, lotes, erros) |
 | `test_db_apps.py` | 4 | aplicação de banco de dados de ponta a ponta e a migração que a permite sem perder dados |
+| `test_incident.py` | 14 | veredito (provável, confirmada, sinais de cautela), fases e gráfico, passos do roteiro, invasão só fecha com revisão, relatório, invasões em andamento, prontidão, aviso de invasão confirmada |
 | `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
 | `test_evidence.py` | 21 | selo de integridade contra cada tipo de adulteração, pacote de evidências, linha do tempo de um IP, bloqueio |
 | `test_operations.py` | 17 | autoverificação de produção, backup cifrado (adulterado, cortado, chave errada), sinal externo, e-mail sem revelar contas |
-| `test_ui.py` | 5 | no navegador: cadastro com 2FA, upload e painel, triagem que exige nota, evidências e tudo de um IP, avisos, telas no celular (roda com o Playwright instalado) |
+| `test_ui.py` | 6 | no navegador: cadastro com 2FA, upload e painel, triagem que exige nota, resposta ao incidente (veredito, gráfico, passos, revisão, relatório, guia), evidências e tudo de um IP, avisos, telas no celular (roda com o Playwright instalado) |
 | `test_privacy.py` | 7 | retenção com o selo fechando, exportação sem segredos, exclusão da organização |
 | `test_notify.py` | 32 | avisos por e-mail e Telegram (cliente contra um servidor falso), gravidade mínima, resumo e intervalo, nova tentativa, agente parado e de volta, log apagado, permissões, cadastro só por convite, uma organização por cliente |
 
@@ -696,6 +749,8 @@ webapp/
   telegram.py             envio pelo bot do Telegram (só biblioteca padrão)
   integrity.py            selo de integridade encadeado das linhas recebidas
   evidence.py             pacote de evidências, tudo de um IP, comandos de bloqueio
+  incident.py             resposta a incidentes: veredito, fases do ataque, roteiro, revisão, relatório, guia
+  playbooks.py            roteiros de resposta por tipo de invasão (conter, investigar, erradicar, recuperar, aprender)
   privacy.py              retenção, exportação e exclusão dos dados da organização
   backup.py               backup cifrado: criar, conferir e restaurar
   checks.py               autoverificação da configuração de produção
@@ -706,7 +761,7 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    313 testes (unittest)
+tests/                    328 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 sample_mysql.log, sample_postgres.log  logs de banco de dados de exemplo

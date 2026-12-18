@@ -224,7 +224,11 @@ def _last_note(alert_id: int) -> str:
 
 
 def _item(alert) -> str:
-    link = _link("alerts.detail", alert_id=alert["id"])
+    # Invasão leva direto à resposta ao incidente (veredito, fases e roteiro); o resto, ao alerta.
+    if alert["severity"] == "critico" and alert["notify_reason"] != "voltou":
+        link = _link("incident.show", alert_id=alert["id"])
+    else:
+        link = _link("alerts.detail", alert_id=alert["id"])
     if alert["notify_reason"] == "voltou":
         text = f"✅ {alert['app_name']}: o agente voltou a enviar logs.\n{_last_note(alert['id'])}"
         return text + (f"\n{link}" if link else "")
@@ -262,6 +266,10 @@ def build_message(org_name: str, alerts: list) -> tuple[str, str]:
     settings_link = _link("notify.index")
     footer = (f"Organização: {org_name}. Para mudar o que gera aviso ou deixar de receber, abra Avisos no "
               f"Log Analyzer{': ' + settings_link if settings_link else '.'}")
+    from .incident import CONFIRMING
+
+    if any(a["type"] in CONFIRMING for a in alerts):
+        subject = "INVASÃO CONFIRMADA · " + subject
     return f"[Log Analyzer] {subject}", "\n\n".join([*blocks, footer])
 
 

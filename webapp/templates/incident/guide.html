@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Guia de resposta{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Guia de resposta a invasões</h1>
+  <p class="sub">Como saber se é invasão, o que fazer na hora e o que deixar pronto antes de precisar.</p></div></div>
+
+{% include "incident/_banner.html" %}
+
+<section class="card mt">
+  <div class="section-head">
+    <div><h2>Prontidão de {{ g.org.name }}</h2><p class="sub">Conferido agora, com os dados da organização.</p></div>
+    <span class="score">{{ score }} de {{ checks|length }}</span>
+  </div>
+  <ul class="checks field">
+    {% for c in checks %}
+    <li class="{{ 'ok' if c.ok else 'todo' }}"><span class="check-mark" aria-hidden="true">{{ "✓" if c.ok else "!" }}</span>
+      <div><strong>{{ c.title }}</strong> <span class="visually-hidden">{{ "pronto" if c.ok else "falta" }}</span>
+        <div class="small muted">{{ c.detail }}{% if not c.ok %} · <a href="{{ url_for(c.endpoint) }}">resolver</a>{% endif %}</div></div></li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="card mt">
+  <h2>É invasão ou só tentativa?</h2>
+  <div class="table-wrap field">
+    <table>
+      <thead><tr><th>Veredito</th><th>Quando aparece</th><th>O que fazer</th></tr></thead>
+      <tbody>
+        <tr><td><span class="level-pill confirmada">{{ levels.confirmada[0] }}</span></td>
+          <td>Há prova de ação lá dentro: conta criada ou root depois do login, webshell rodando, arquivo sensível baixado.</td>
+          <td>Roteiro de resposta agora, começando por guardar as evidências.</td></tr>
+        <tr><td><span class="level-pill provavel">{{ levels.provavel[0] }}</span></td>
+          <td>Login aceito depois de várias senhas erradas seguidas do mesmo IP.</td>
+          <td>Trate como invasão. Se for alguém da equipe que esqueceu a senha, confirme com a pessoa e marque falso positivo.</td></tr>
+        <tr><td><span class="level-pill adulteracao">{{ levels.adulteracao[0] }}</span></td>
+          <td>O selo de integridade das linhas guardadas quebrou.</td>
+          <td>Incidente no próprio Log Analyzer: guarde o estado e veja quem acessou o servidor dele.</td></tr>
+        <tr><td><span class="level-pill tentativa">{{ levels.tentativa[0] }}</span></td>
+          <td>Ataques sem sucesso: brute force, SQL injection, varreduras.</td>
+          <td>Corrija com os passos do alerta para não virar invasão.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">Sinais que pesam a favor de invasão: ritmo de máquina (várias tentativas por segundo), ferramenta de ataque reconhecida, muitas contas testadas, o mesmo IP em várias aplicações. A favor de alarme falso: IP da rede interna, ritmo humano, conta que costuma entrar desse IP.</p>
+</section>
+
+<div class="two">
+  <section class="card mt">
+    <h2>Na hora</h2>
+    <ol class="how field">
+      <li><strong>Guarde as evidências primeiro</strong> (botão no alerta). Limpar o servidor apaga as pistas.</li>
+      <li><strong>Contenha</strong>: bloqueie o IP, derrube as sessões, troque a senha atacada. Se ele pode estar dentro, isole o servidor da rede.</li>
+      <li><strong>Investigue</strong> o que foi feito: contas, chaves SSH, cron, serviços, arquivos novos.</li>
+      <li><strong>Erradique</strong>: remova o acesso dele e feche a porta por onde entrou.</li>
+      <li><strong>Recupere</strong>: na dúvida, reinstale e restaure de um backup anterior à invasão.</li>
+      <li><strong>Aprenda</strong>: registre a causa raiz e as lições na revisão.</li>
+    </ol>
+  </section>
+  <section class="card mt">
+    <h2>Não faça</h2>
+    <ul class="how field">
+      <li><strong>Não desligue o servidor</strong> sem necessidade: a memória tem pistas (processos, conexões). Isole da rede.</li>
+      <li><strong>Não apague logs nem arquivos suspeitos</strong> antes de guardar uma cópia.</li>
+      <li><strong>Não avise o atacante</strong> (não mande mensagem ao IP, não mude o site para "fomos invadidos" antes de conter).</li>
+      <li><strong>Não reuse senhas</strong>: troque todas as que podiam estar no servidor, não só a atacada.</li>
+      <li><strong>Não feche o alerta sem saber por onde ele entrou</strong>: a porta continua aberta.</li>
+      <li><strong>Não esqueça a LGPD</strong>: dados pessoais expostos pedem avaliar a comunicação à ANPD e às pessoas em 3 dias úteis.</li>
+    </ul>
+  </section>
+</div>
+
+<section class="card mt">
+  <h2>Antes de precisar</h2>
+  <ul class="how field">
+    <li>Agente instalado como serviço em todos os servidores, dando sinal a cada minuto.</li>
+    <li>Avisos chegando a pelo menos duas pessoas (ou ao grupo do Telegram), com um teste já feito.</li>
+    <li>Backup cifrado diário, copiado para fora da VPS, e uma restauração testada pelo menos uma vez.</li>
+    <li>SSH só com chave, fail2ban ligado, painéis com 2FA, banco de dados fechado para a internet.</li>
+    <li>Saber quem chamar: quem administra cada servidor e como falar com essa pessoa fora do horário.</li>
+  </ul>
+</section>
+{% endblock %}

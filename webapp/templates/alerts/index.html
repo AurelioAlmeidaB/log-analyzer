@@ -8,6 +8,8 @@
   </div>
 </div>
 
+{% include "incident/_banner.html" %}
+
 <nav class="tabs" aria-label="Filas">
   {% for key, label in queues.items() %}
   <a href="{{ url_for('alerts.index', fila=key, gravidade=severity or None, app=app_id, meus='1' if mine else None) }}"

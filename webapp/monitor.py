@@ -148,7 +148,10 @@ def _detail(app, new_key: str | None = None):
 def index():
     apps = get_db().execute("SELECT * FROM apps WHERE org_id = ? ORDER BY created_at DESC, id DESC",
                             (g.org["id"],)).fetchall()
-    return render_template("apps/index.html", apps=[(a, _summary(a), agent_status(a)) for a in apps], kinds=KINDS)
+    from .incident import open_incidents
+
+    return render_template("apps/index.html", apps=[(a, _summary(a), agent_status(a)) for a in apps], kinds=KINDS,
+                           incidents=open_incidents(g.org["id"]))
 
 
 @bp.route("/apps/nova", methods=["GET", "POST"])

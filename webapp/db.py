@@ -287,6 +287,23 @@ def _rebuild_apps_with_kinds(db: sqlite3.Connection) -> None:
 
 MIGRATIONS[8] = _rebuild_apps_with_kinds
 
+# Versão 9: resposta a incidentes (incident.py): passos do roteiro feitos e a revisão pós-incidente.
+MIGRATIONS[9] = """
+CREATE TABLE incident_steps (
+    alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    step     TEXT NOT NULL,                                  -- chave do passo em playbooks.py
+    user_id  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    note     TEXT NOT NULL DEFAULT '',
+    done_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (alert_id, step)
+);
+ALTER TABLE alerts ADD COLUMN root_cause TEXT NOT NULL DEFAULT '';
+ALTER TABLE alerts ADD COLUMN lessons TEXT NOT NULL DEFAULT '';
+ALTER TABLE alerts ADD COLUMN data_exposed TEXT NOT NULL DEFAULT '';   -- sim, nao, nao_sei
+ALTER TABLE alerts ADD COLUMN reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE alerts ADD COLUMN reviewed_at TEXT;
+"""
+
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:

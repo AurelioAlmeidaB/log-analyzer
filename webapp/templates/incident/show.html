@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Incidente #{{ alert.id }}{% endblock %}
+{% block content %}
+{% set a = assessment %}
+<div class="page-head">
+  <div>
+    <p class="muted"><a href="{{ url_for('alerts.index') }}">Alertas</a> / <a href="{{ url_for('alerts.detail', alert_id=alert.id) }}">#{{ alert.id }}</a> / Resposta</p>
+    <h1>{{ a.title }}</h1>
+    <p class="sub">{{ alert.title }} · <span class="mono">{{ alert|alert_ip }}</span> · {{ alert.app_name }} · <span class="status {{ alert.status }}">{{ status_labels[alert.status] }}</span></p>
+  </div>
+  <div class="actions">
+    {% if can('export', alert.my_role) %}
+    <a class="btn" href="{{ url_for('evidence.package', alert_id=alert.id) }}">Baixar evidências</a>
+    <a class="btn" href="{{ url_for('incident.report', alert_id=alert.id) }}">Relatório</a>
+    {% endif %}
+    <a class="btn" href="{{ url_for('alerts.detail', alert_id=alert.id) }}">Ver o alerta</a>
+  </div>
+</div>
+
+<section class="card verdict-card {{ a.level }}" aria-labelledby="veredito">
+  <div class="verdict-head">
+    <span class="level-pill {{ a.level }}">{{ a.title }}</span>
+    <p id="veredito">{{ a.text }}</p>
+  </div>
+  <div class="two field">
+    <div>
+      <h2 class="small-title">Por que achamos isso</h2>
+      {% if a.signs %}<ul class="signs">{% for s in a.signs %}<li>{{ s }}</li>{% endfor %}</ul>
+      {% else %}<p class="muted">Nenhum sinal além do próprio alerta.</p>{% endif %}
+    </div>
+    <div>
+      <h2 class="small-title">O que pede cautela</h2>
+      {% if a.doubts %}<ul class="doubts">{% for s in a.doubts %}<li>{{ s }}</li>{% endfor %}</ul>
+      <p class="hint">Se depois de investigar não for invasão, marque o alerta como falso positivo, com uma nota.</p>
+      {% else %}<p class="muted">Nada aponta para alarme falso.</p>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card mt" aria-labelledby="fases">
+  <h2 id="fases">Como o ataque aconteceu</h2>
+  <p class="sub">As fases na ordem em que aparecem no log. Clique numa linha para vê-la no painel.</p>
+  <ol class="kill-chain field">
+    {% for p in phases %}
+    <li class="phase {{ p.key }} {% if p.count %}seen{% else %}empty{% endif %}">
+      <div class="phase-head"><strong>{{ p.title }}</strong><span class="phase-count">{{ p.count }}</span></div>
+      <p class="phase-sub">{{ p.sub }}</p>
+      {% if p.count %}
+      <p class="phase-when mono">{{ p.first }}{% if p.last != p.first %} → {{ p.last }}{% endif %}</p>
+      <ul class="phase-items">
+        {% for s in p['items'] %}<li><a class="mono" href="{{ url_for('monitor.dashboard', app_id=alert.app_id) }}#L{{ s.n }}">L{{ s.n }}</a> {{ s.label|truncate(90) }}</li>{% endfor %}
+        {% if p.more %}<li class="muted">e mais {{ p.more }}</li>{% endif %}
+      </ul>
+      {% else %}<p class="muted small">Nada registrado.</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if chart %}
+  <figure class="activity field">
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-labelledby="grafico-titulo">
+      <title id="grafico-titulo">Tentativas de {{ alert.ip }} no tempo; as marcas vermelhas são logins aceitos</title>
+      <line class="axis" x1="0" y1="{{ chart.height - 18 }}" x2="{{ chart.width }}" y2="{{ chart.height - 18 }}"/>
+      {% for b in chart.bars %}<rect class="bar" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.c }} tentativa(s)</title></rect>{% endfor %}
+      {% for m in chart.marks %}
+      <line class="mark {% if m.crit %}crit{% endif %}" x1="{{ m.x }}" y1="6" x2="{{ m.x }}" y2="{{ chart.height - 18 }}"/>
+      <circle class="mark-dot {% if m.crit %}crit{% endif %}" cx="{{ m.x }}" cy="8" r="5"><title>L{{ m.n }} · {{ m.label }}</title></circle>
+      {% endfor %}
+      <text class="tick" x="2" y="{{ chart.height - 3 }}">{{ chart.start }}</text>
+      <text class="tick" x="{{ chart.width - 2 }}" y="{{ chart.height - 3 }}" text-anchor="end">{{ chart.end }}</text>
+    </svg>
+    <figcaption class="hint">Barras: tentativas por período (máximo {{ chart.top }}). Marca vermelha: login aceito depois do limite de senhas erradas. Uma subida de barras seguida de uma marca é o desenho clássico de brute force que deu certo.</figcaption>
+  </figure>
+  {% endif %}
+</section>
+
+<section class="card mt" aria-labelledby="roteiro">
+  <div class="section-head">
+    <div><h2 id="roteiro">Roteiro de resposta: {{ playbook.title }}</h2>
+      <p class="sub">Siga na ordem. Cada passo marcado fica registrado com quem fez e quando.</p></div>
+    <div class="progress-box"><progress max="{{ progress[1] }}" value="{{ progress[0] }}"></progress>
+      <span class="small">{{ progress[0] }} de {{ progress[1] }} passos</span></div>
+  </div>
+  {% for key, name, sub in phases_def %}{% if playbook.phases.get(key) %}
+  <h3 class="phase-title">{{ loop.index }}. {{ name }} <span class="muted small">{{ sub }}</span></h3>
+  <ol class="steps-list">
+    {% for s in playbook.phases[key] %}
+    {% set d = done.get(s.key) %}
+    <li id="passo-{{ s.key }}" class="step {% if d %}done{% endif %}">
+      <div class="step-main">
+        {% if can_triage %}
+        <form method="post" action="{{ url_for('incident.mark_step', alert_id=alert.id) }}" class="step-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="step" value="{{ s.key }}">
+          <input type="hidden" name="done" value="{{ '0' if d else '1' }}">
+          <button class="check-btn {% if d %}on{% endif %}" type="submit" aria-pressed="{{ 'true' if d else 'false' }}" aria-label="{{ 'Desmarcar' if d else 'Marcar como feito' }}: {{ s.text }}">{% if d %}✓{% endif %}</button>
+        </form>
+        {% else %}<span class="check-btn {% if d %}on{% endif %}" aria-hidden="true">{% if d %}✓{% endif %}</span>{% endif %}
+        <div>
+          <p class="step-text">{{ s.text }}</p>
+          {% if s.why %}<p class="hint">{{ s.why }}</p>{% endif %}
+          {% if d %}<p class="small muted">Feito por {{ d.email or "conta excluída" }} · {{ d.done_at|ago }}{% if d.note %} · {{ d.note }}{% endif %}</p>{% endif %}
+          {% if s.action == 'evidencias' and can('export', alert.my_role) %}<a class="btn small" href="{{ url_for('evidence.package', alert_id=alert.id) }}">Baixar evidências</a>
+            {% if exported %}<span class="small muted">último pacote: {{ exported.at|ago }}</span>{% endif %}{% endif %}
+          {% if s.action == 'ip' and block %}<a class="btn small" href="{{ url_for('evidence.timeline', ip=alert.ip) }}">Tudo de {{ alert.ip }}</a>{% endif %}
+          {% if s.action == 'bloquear' and block %}<a class="btn small" href="#bloquear">Comandos de bloqueio</a>{% endif %}
+          {% if s.action == 'avisos' %}<a class="btn small" href="{{ url_for('notify.index') }}">Configurar avisos</a>{% endif %}
+          {% if s.commands %}<div class="copy field"><pre id="cmd-{{ s.key }}">{{ s.commands|join("\n") }}</pre><button class="btn small" type="button" data-copy="cmd-{{ s.key }}">Copiar</button></div>{% endif %}
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}{% endfor %}
+</section>
+
+{% if block %}
+<section class="card mt" id="bloquear">
+  <h2>Bloquear {{ alert.ip }}</h2>
+  <p class="sub field">No servidor atacado, escolha um. Bloquear ganha tempo, mas não fecha a porta por onde ele entrou.</p>
+  <div class="copy field"><pre id="block-cmd">{{ block|join("\n") }}</pre><button class="btn small" type="button" data-copy="block-cmd">Copiar</button></div>
+</section>
+{% endif %}
+
+<section class="card mt" id="revisao" aria-labelledby="revisao-titulo">
+  <h2 id="revisao-titulo">Revisão pós-incidente</h2>
+  <p class="sub field">O que deu errado e o que muda. Uma invasão só pode ser marcada como resolvida com a causa raiz registrada.</p>
+  {% if alert.reviewed_at %}<p class="small muted">Última revisão por {{ reviewer or "conta excluída" }} · {{ alert.reviewed_at|ago }}</p>{% endif %}
+  {% if can_triage %}
+  <form method="post" action="{{ url_for('incident.review', alert_id=alert.id) }}" class="stack field">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div><label for="root_cause">Causa raiz: por onde o atacante entrou?</label>
+      <textarea id="root_cause" name="root_cause" rows="3" maxlength="4000" required placeholder="Ex.: senha fraca no root e SSH aceitando senha pela internet.">{{ alert.root_cause }}</textarea></div>
+    <div><label for="lessons">Lições: o que muda para não acontecer de novo?</label>
+      <textarea id="lessons" name="lessons" rows="3" maxlength="4000" placeholder="Ex.: SSH só com chave, fail2ban, 2FA no painel.">{{ alert.lessons }}</textarea></div>
+    <fieldset class="plain"><legend><strong>Dados pessoais foram expostos?</strong></legend>
+      <div class="inline-choices">
+        {% for key, label in data_exposed_labels.items() %}<label class="check"><input type="radio" name="data_exposed" value="{{ key }}" {% if alert.data_exposed == key %}checked{% endif %} required> {{ label }}</label>{% endfor %}
+      </div>
+      <p class="hint">Se sim, a LGPD pede avaliar a comunicação à ANPD e às pessoas afetadas (3 dias úteis, Resolução CD/ANPD nº 15/2024).</p>
+    </fieldset>
+    <div><button class="btn primary" type="submit">Salvar revisão</button></div>
+  </form>
+  {% else %}
+  <dl class="facts field"><dt>Causa raiz</dt><dd>{{ alert.root_cause or "—" }}</dd><dt>Lições</dt><dd>{{ alert.lessons or "—" }}</dd></dl>
+  {% endif %}
+</section>
+
+{% if related %}
+<section class="card mt">
+  <h2>Outros alertas de {{ alert.ip }}</h2>
+  <ul class="alert-list field">
+    {% for r in related %}
+    <li><a href="{{ url_for('alerts.detail', alert_id=r.id) }}"><span class="badge {{ r.severity }}">{{ severities[r.severity] }}</span>
+      <span class="alert-title">{{ r.title }} <span class="muted">· {{ r.app_name }}</span></span>
+      <span class="status {{ r.status }}">{{ status_labels[r.status] }}</span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

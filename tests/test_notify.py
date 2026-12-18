@@ -91,7 +91,7 @@ class TestAttackNotifications(NotifyTestCase):
         body = message.get_content()
         alert_id = self.db().execute("SELECT id FROM alerts WHERE ip = '203.0.113.99' AND type = 'ssh_compromise'"
                                      ).fetchone()[0]
-        self.assertIn(f"https://logs.exemplo.com/alertas/{alert_id}", body)
+        self.assertIn(f"https://logs.exemplo.com/incidentes/{alert_id}", body)   # invasão: direto à resposta
         self.assertIn("IP 203.0.113.99", body)
         self.assertIn("O que fazer agora: Isole o servidor", body)
         self.assertEqual(self.pending(), 0)
@@ -131,6 +131,7 @@ class TestAttackNotifications(NotifyTestCase):
         self.run_notifier(now)
         alert_id = self.db().execute("SELECT id FROM alerts WHERE ip = '203.0.113.77' AND severity = 'critico'"
                                      ).fetchone()[0]
+        self.post(f"/incidentes/{alert_id}/revisao", {"root_cause": "senha fraca", "data_exposed": "nao"})
         self.post(f"/alertas/{alert_id}", {"action": "atualizar", "status": "resolvido", "note": "senha trocada"})
         self.ingest(compromise("203.0.113.77"))
         self.run_notifier(now + notify.COOLDOWN + 1)

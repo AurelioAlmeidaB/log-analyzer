@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Relatório do incidente #{{ alert.id }}{% endblock %}
+{% block content %}
+{% set a = assessment %}
+<div class="page-head no-print">
+  <div><p class="muted"><a href="{{ url_for('incident.show', alert_id=alert.id) }}">Voltar para a resposta</a></p></div>
+  <button class="btn primary" type="button" data-print>Imprimir ou salvar em PDF</button>
+</div>
+<article class="report">
+  <header>
+    <p class="eyebrow">Relatório de incidente · {{ g.org.name }}</p>
+    <h1>{{ a.title }}: {{ alert.title }}</h1>
+    <p class="sub">Alerta #{{ alert.id }} · {{ alert.app_name }} · origem <span class="mono">{{ alert|alert_ip }}</span> · gerado em {{ generated }}</p>
+  </header>
+
+  <h2>Resumo</h2>
+  <dl class="facts">
+    <dt>Veredito</dt><dd><span class="level-pill {{ a.level }}">{{ a.title }}</span> {{ a.text }}</dd>
+    <dt>Status</dt><dd>{{ status_labels[alert.status] }}</dd>
+    <dt>Detectado em</dt><dd>{{ alert.created_at }} UTC</dd>
+    <dt>No log</dt><dd>{{ alert.first_time }}{% if alert.last_time != alert.first_time %} → {{ alert.last_time }}{% endif %}</dd>
+    <dt>Responsável</dt><dd>{{ alert.assignee_email or "ninguém" }}</dd>
+    <dt>Resposta</dt><dd>{{ progress[0] }} de {{ progress[1] }} passos do roteiro feitos</dd>
+    <dt>Dados pessoais expostos</dt><dd>{{ data_exposed_labels.get(alert.data_exposed, "não avaliado") }}</dd>
+  </dl>
+
+  <h2>Por que é {{ a.title|lower }}</h2>
+  <ul>{% for s in a.signs %}<li>{{ s }}</li>{% endfor %}</ul>
+  {% if a.doubts %}<p><strong>Cautela:</strong></p><ul>{% for s in a.doubts %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+
+  <h2>Como o ataque aconteceu</h2>
+  <table>
+    <thead><tr><th>Fase</th><th class="num">Eventos</th><th>Quando (no log)</th><th>Exemplo</th></tr></thead>
+    <tbody>
+    {% for p in phases %}
+      <tr><td>{{ p.title }}</td><td class="num">{{ p.count }}</td>
+        <td class="mono small">{% if p.count %}{{ p.first }}{% if p.last != p.first %} → {{ p.last }}{% endif %}{% else %}—{% endif %}</td>
+        <td class="small">{% if p['items'] %}L{{ p['items'][0].n }} · {{ p['items'][0].label|truncate(80) }}{% else %}—{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>O que foi feito</h2>
+  {% for key, name, sub in phases_def %}{% if playbook.phases.get(key) %}
+  <h3>{{ name }}</h3>
+  <ul class="report-steps">
+    {% for s in playbook.phases[key] %}{% set d = done.get(s.key) %}
+    <li class="{% if d %}done{% endif %}">{{ "✓" if d else "☐" }} {{ s.text }}{% if d %} <span class="muted small">({{ d.email or "conta excluída" }}, {{ d.done_at }} UTC{% if d.note %}: {{ d.note }}{% endif %})</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}{% endfor %}
+
+  <h2>Revisão</h2>
+  <dl class="facts">
+    <dt>Causa raiz</dt><dd>{{ alert.root_cause or "não registrada" }}</dd>
+    <dt>Lições</dt><dd>{{ alert.lessons or "não registradas" }}</dd>
+    <dt>Revisado por</dt><dd>{{ reviewer or "—" }}{% if alert.reviewed_at %} em {{ alert.reviewed_at }} UTC{% endif %}</dd>
+  </dl>
+
+  <h2>Histórico do alerta</h2>
+  <table>
+    <thead><tr><th>Quando (UTC)</th><th>Quem</th><th>O quê</th></tr></thead>
+    <tbody>{% for h in history %}<tr><td class="mono small">{{ h.at }}</td><td>{{ h.email or "sistema" }}</td>
+      <td>{{ h.kind }}{% if h.to_status %} → {{ status_labels.get(h.to_status, h.to_status) }}{% endif %}{% if h.note %}: {{ h.note }}{% endif %}</td></tr>{% endfor %}</tbody>
+  </table>
+
+  <h2>Evidências</h2>
+  <p>{% if exported %}Pacote de evidências exportado em {{ exported.at }} UTC ({{ exported.detail.split('sha256 ')[-1][:16] }}…, hash completo no registro de atividade).
+    {% else %}Nenhum pacote de evidências exportado ainda: baixe-o na página de resposta.{% endif %}
+    As linhas originais estão guardadas com selo de integridade no Log Analyzer.</p>
+</article>
+{% endblock %}

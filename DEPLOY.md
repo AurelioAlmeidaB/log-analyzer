@@ -175,17 +175,19 @@ O banco é atualizado sozinho na inicialização (migrações numeradas), sem pe
 
 ## Se um amigo for atacado
 
-1. **O aviso chega** por e-mail ou Telegram com o primeiro passo de como corrigir e o link do alerta.
-2. **No alerta, clique em Assumir** para a equipe saber que alguém está cuidando.
-3. **Baixe as evidências** (botão no alerta) antes de mexer em qualquer coisa. O pacote leva:
-   - as linhas do atacante, com o selo de cada uma;
-   - o histórico;
-   - a conferência da cadeia.
+1. **O aviso chega** por e-mail ou Telegram. Se houver prova de que o atacante agiu lá dentro, o assunto começa com *INVASÃO CONFIRMADA*. O link leva direto à **resposta ao incidente**.
+2. **Leia o veredito:** confirmada, provável ou só tentativa, com os sinais a favor e os que pedem cautela (IP interno, ritmo humano).
+3. **Veja como o ataque aconteceu:** as fases (reconhecimento, tentativas, acesso, depois de entrar) com as linhas do log, e o gráfico das tentativas no tempo.
+4. **Siga o roteiro**, marcando cada passo (fica registrado quem fez e quando):
+   - **conter:** guardar as evidências primeiro, bloquear o IP, derrubar sessões;
+   - **investigar:** tudo do IP, contas, chaves, cron;
+   - **erradicar:** senhas, contas criadas, SSH só com chave;
+   - **recuperar:** backup limpo, vigiar de perto;
+   - **aprender.**
+5. **Escreva a revisão:** a causa raiz, as lições e se houve dados pessoais expostos. Sem ela, a invasão não pode ser marcada como resolvida.
+6. **Entregue o relatório** (botão *Relatório*, imprime ou salva em PDF) ao dono do servidor.
 
-   O hash do pacote fica na Atividade da organização.
-4. **Veja tudo daquele IP** (botão *Tudo deste IP*): o que ele fez em todas as aplicações do amigo.
-5. **Bloqueie e corrija:** o alerta traz os comandos de bloqueio do IP e os passos de correção.
-6. **Feche o alerta com uma nota** contando o que foi feito. Se o ataque voltar, ele reabre sozinho.
+O **Guia**, no menu, mostra o que a organização ainda precisa deixar pronto antes do próximo ataque.
 
 Na página da aplicação, **Conferir agora** confere o selo de integridade das linhas guardadas.
 

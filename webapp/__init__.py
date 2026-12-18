@@ -105,6 +105,9 @@ def create_app(config: dict | None = None) -> Flask:
     from . import privacy
 
     app.register_blueprint(privacy.bp)
+    from . import incident
+
+    app.register_blueprint(incident.bp)
     app.jinja_env.globals["block_commands"] = evidence.block_commands
     app.jinja_env.filters["ago"] = monitor.time_ago
     app.jinja_env.filters["ago_epoch"] = monitor.epoch_ago

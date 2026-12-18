@@ -111,7 +111,7 @@ class TestUI(UITestCase):
         self.new_app_with_sample()
         page = self.page
         page.goto("/alertas")
-        page.click("text=Login aceito depois de brute force")
+        page.click("table.queue >> text=Login aceito depois de brute force")
         page.click("text=Assumir e começar análise")
         expect(page.locator(".status.em_analise").first).to_be_visible()
         page.check("input[value=resolvido]")
@@ -119,14 +119,40 @@ class TestUI(UITestCase):
         expect(page).to_have_url(re.compile(r"/alertas/\d+$"))          # o navegador barrou: falta a nota
         page.fill("#note", "Senha trocada e IP bloqueado.")
         page.click("main form >> text=Salvar")
-        expect(page.locator("text=Alerta marcado como Resolvido")).to_be_visible()
+        # Invasão só se resolve com a revisão: o sistema leva à resposta ao incidente.
+        expect(page).to_have_url(re.compile(r"/incidentes/\d+#revisao$"))
+        expect(page.locator("text=Antes de resolver uma invasão")).to_be_visible()
+
+    def test_incident_response(self):
+        self.signup("fabi@exemplo.com")
+        self.new_app_with_sample()
+        page = self.page
+        page.goto("/alertas")
+        expect(page.locator(".incident-banner")).to_contain_text("Invasão provável")
+        page.click(".incident-banner >> text=Login aceito depois de brute force")
+        expect(page.locator("h1")).to_have_text("Invasão provável")
+        expect(page.locator(".signs")).to_contain_text("Ritmo de máquina")
+        expect(page.locator(".phase.acesso .phase-count")).to_have_text("1")
+        expect(page.locator(".activity svg .mark.crit")).to_have_count(1)
+        page.click("#passo-bloquear .check-btn")
+        expect(page.locator("#passo-bloquear")).to_have_class(re.compile("done"))
+        expect(page.locator(".progress-box")).to_contain_text("1 de")
+        page.fill("#root_cause", "Senha fraca no root e SSH aceitando senha.")
+        page.check("input[name=data_exposed][value=nao]")
+        page.click("text=Salvar revisão")
+        expect(page.locator("text=Revisão salva")).to_be_visible()
+        page.click("text=Relatório")
+        expect(page.locator(".report h1")).to_contain_text("Invasão provável")
+        expect(page.locator(".report")).to_contain_text("Senha fraca no root")
+        page.click("nav >> text=Guia")
+        expect(page.locator(".score")).to_be_visible()
 
     def test_evidence_download_and_ip_timeline(self):
         self.signup("caio@exemplo.com")
         self.new_app_with_sample()
         page = self.page
         page.goto("/alertas")
-        page.click("text=Login aceito depois de brute force")
+        page.click("table.queue >> text=Login aceito depois de brute force")
         with page.expect_download() as download:
             page.click("text=Baixar evidências")
         self.assertTrue(download.value.suggested_filename.startswith("evidencias-alerta-"))
@@ -147,8 +173,10 @@ class TestUI(UITestCase):
     def test_pages_fit_a_phone(self):
         self.signup("eva@exemplo.com")
         app_id = self.new_app_with_sample()
+        self.page.goto("/alertas")
+        incident = self.page.locator(".incident-banner a").first.get_attribute("href")
         self.page.set_viewport_size({"width": 375, "height": 812})
-        for path in ("/", "/alertas", "/avisos", "/equipe", "/conta", f"/apps/{app_id}"):
+        for path in ("/", "/alertas", "/avisos", "/equipe", "/conta", f"/apps/{app_id}", "/guia", incident):
             self.page.goto(path)
             width = self.page.evaluate("document.documentElement.scrollWidth")
             self.assertLessEqual(width, 375, f"{path} rola para o lado no celular")

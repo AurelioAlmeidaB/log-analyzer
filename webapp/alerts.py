@@ -104,7 +104,10 @@ def index():
         [*params, *statuses, PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
     apps = db.execute("SELECT id, name FROM apps WHERE org_id = ? ORDER BY name COLLATE NOCASE",
                       (g.org["id"],)).fetchall()
-    return render_template("alerts/index.html", alerts=rows, queue=queue, queues=QUEUE_LABELS, tab_counts=tab_counts,
+    from .incident import open_incidents
+
+    return render_template("alerts/index.html", incidents=open_incidents(g.org["id"]) if page == 1 else [],
+                           alerts=rows, queue=queue, queues=QUEUE_LABELS, tab_counts=tab_counts,
                            severity=severity, severities=SEVERITY_LABELS, app_id=app_id, apps=apps, mine=mine,
                            status_labels=STATUS_LABELS, page=page, pages=pages, total=total,
                            first=(page - 1) * PAGE_SIZE + 1, last=min(page * PAGE_SIZE, total))
@@ -140,7 +143,14 @@ def detail(alert_id: int):
     history = db.execute(
         "SELECT alert_events.*, users.email FROM alert_events LEFT JOIN users ON users.id = alert_events.user_id "
         "WHERE alert_id = ? ORDER BY alert_events.id DESC", (alert_id,)).fetchall()
+    from .incident import LEVELS, level_of
+
+    types = {alert["type"]} | {r[0] for r in db.execute(
+        "SELECT type FROM alerts WHERE app_id = ? AND ip = ? AND status != 'falso_positivo'",
+        (alert["app_id"], alert["ip"]))}
+    level = level_of(types) if alert["severity"] == "critico" else None
     return render_template("alerts/detail.html", alert=alert, evidence=evidence, history=history,
+                           level=level, level_title=LEVELS[level][0] if level else None,
                            ip_list=json.loads(alert["ip_list"]),
                            status_labels=STATUS_LABELS, severities=SEVERITY_LABELS,
                            fix=REMEDIATION.get(alert["type"]), can_triage=can("triage", alert["my_role"]),
@@ -200,6 +210,11 @@ def update(alert_id: int):
         db.commit()
         flash("Nota adicionada.")
         return back
+    if status == "resolvido" and alert["severity"] == "critico" and not alert["root_cause"]:
+        # Boa prática de resposta a incidentes: só se fecha uma invasão sabendo por onde ela entrou.
+        flash("Antes de resolver uma invasão, preencha a revisão (causa raiz e lições) na resposta ao incidente.",
+              "error")
+        return redirect(url_for("incident.show", alert_id=alert_id) + "#revisao")
     if status in NOTE_REQUIRED and not note:
         flash(f"Explique na nota por que o alerta é \"{STATUS_LABELS[status]}\": isso fica para quem investigar depois.",
               "error")

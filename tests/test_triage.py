@@ -28,7 +28,14 @@ class TriageTestCase(SecurityTestCase):
         return self.alerts()[(kind, ip)]["id"]
 
     def triage(self, alert_id, client=None, **form):
+        if form.get("status") == "resolvido":
+            self.review(alert_id, client)          # invasão só se resolve com a revisão (incident.py)
         return self.post(f"/alertas/{alert_id}", form, client=client or self.analyst)
+
+    def review(self, alert_id, client=None):
+        return self.post(f"/incidentes/{alert_id}/revisao", {"root_cause": "Senha fraca no root.",
+                                                             "lessons": "SSH só com chave.", "data_exposed": "nao"},
+                         client=client or self.analyst)
 
     def status(self, alert_id):
         return self.db().execute("SELECT status FROM alerts WHERE id = ?", (alert_id,)).fetchone()[0]
@@ -108,7 +115,8 @@ class TestTriageFlow(TriageTestCase):
         self.triage(alert_id, action="atualizar", status="resolvido", note="Servidor reinstalado.")
         events = [(r["kind"], r["note"]) for r in self.db().execute(
             "SELECT kind, note FROM alert_events WHERE alert_id = ? ORDER BY id", (alert_id,))]
-        self.assertEqual([k for k, _ in events], ["criado", "atribuido", "nota", "status"])
+        self.assertEqual([k for k, _ in events], ["criado", "atribuido", "nota", "nota", "status"])
+        self.assertTrue(events[3][1].startswith("Revisão do incidente: Senha fraca no root."))
         self.assertEqual(events[-1][1], "Servidor reinstalado.")
         audit = self.admin.get("/atividade").get_data(as_text=True)
         self.assertIn("mudou o status do alerta", audit)

@@ -55,3 +55,8 @@ document.addEventListener("change", (event) => {
   const note = event.target.form.querySelector('textarea[name="note"]');
   if (note) note.required = event.target.hasAttribute("data-requires-note");
 });
+
+// Relatório do incidente: imprimir ou salvar em PDF.
+document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-print]")) window.print();
+});

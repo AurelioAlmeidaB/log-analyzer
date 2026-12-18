@@ -14,7 +14,17 @@
   </div>
 </div>
 
-<section class="card">
+{% if level %}
+<section class="card verdict-card {{ level }} incident-callout">
+  <div class="section-head">
+    <div><span class="level-pill {{ level }}">{{ level_title }}</span>
+      <p class="field">Este alerta é uma invasão (ou o sinal mais forte de uma). A página de resposta mostra por que, como o ataque aconteceu e o roteiro do que fazer agora.</p></div>
+    <a class="btn primary" href="{{ url_for('incident.show', alert_id=alert.id) }}">Responder ao incidente</a>
+  </div>
+</section>
+{% endif %}
+
+<section class="card{% if level %} mt{% endif %}">
   <div class="actions">
     <span class="badge {{ alert.severity }}">{{ severities[alert.severity] }}</span>
     <span class="status {{ alert.status }}">{{ status_labels[alert.status] }}</span>

@@ -1,0 +1,13 @@
+{% if incidents %}
+<section class="card incident-banner" aria-labelledby="em-andamento">
+  <h2 id="em-andamento">Invasões em andamento</h2>
+  <ul class="incident-list field">
+    {% for i in incidents %}
+    <li><a href="{{ url_for('incident.show', alert_id=i.alert.id) }}">
+      <span class="level-pill {{ i.level }}">{{ i.title }}</span>
+      <span class="alert-title">{{ i.alert.title }} <span class="mono muted">{{ i.alert|alert_ip }}</span> <span class="muted">· {{ i.alert.app_name }} · há {{ i.alert.created_at|since }}</span></span>
+      <span class="small">{{ i.done }}/{{ i.total }} passos</span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
