@@ -1,6 +1,6 @@
 # Ferramentas de qualidade, usadas na CI e no desenvolvimento (não vão para produção).
 -r requirements.txt
-coverage>=7.6     # cobertura dos testes
+coverage>=7.18.0     # cobertura dos testes
 ruff>=0.8         # análise estática
 bandit>=1.8       # falhas de segurança no código
 pip-audit>=2.7    # vulnerabilidades conhecidas nas bibliotecas
