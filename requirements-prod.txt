@@ -1,4 +1,4 @@
 # Produção (imagem Docker): o site e o servidor WSGI.
 -r requirements.txt
-gunicorn>=23,<24    # servidor WSGI
+gunicorn>=27.0.1,<28    # servidor WSGI
 tzdata>=2024.1      # fusos horários dos avisos, caso a imagem não traga os do sistema
