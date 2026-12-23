@@ -66,6 +66,9 @@ def refresh(app) -> dict:
     lines, ids = load_lines(app["id"])
     data = analyze_lines(lines, kind=app["kind"], threshold=app["threshold"], source=app["name"])
     sync_alerts(app, data, ids)
+    from . import logins
+
+    logins.learn(app, data, ids)
     summary_json = json.dumps({
         "level": data["verdict"]["level"],
         "title": data["verdict"]["title"],
@@ -181,6 +184,7 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
     existing = {(r["type"], r["ip"]): r for r in db.execute("SELECT * FROM alerts WHERE app_id = ?", (app["id"],))}
     min_severity = notify.settings(app["org_id"])["min_severity"]
     pending = False
+    to_block: list = []
 
     def line_id(n: int) -> int | None:
         return ids[n - 1] if 0 < n <= len(ids) else None
@@ -206,13 +210,15 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
             ip_list = json.dumps(info["ip_list"])
             row = existing.get((f["type"], ip))
             if row is None:
+                reason = reason_for(f["severity"], last_id, "novo")
                 cur = db.execute(
                     "INSERT INTO alerts (app_id, type, ip, severity, title, occurrences, first_time, last_time, "
                     "last_line_id, evidence_ids, status_line_id, ip_count, ip_list, notify_reason) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (app["id"], f["type"], ip, f["severity"], f["title"], info["count"], info["first_time"],
-                     info["last_time"], last_id, evidence, last_id, info["ip_count"], ip_list,
-                     reason_for(f["severity"], last_id, "novo")))
+                     info["last_time"], last_id, evidence, last_id, info["ip_count"], ip_list, reason))
+                if reason and ip != "*":                 # chegou pelo agente agora: pode bloquear sozinho
+                    to_block.append((f["type"], ip, cur.lastrowid, f["title"]))
                 note = f"{info['count']} ocorrência(s) no log"
                 note += f", de {info['ip_count']} IPs." if ip == "*" else "."
                 db.execute("INSERT INTO alert_events (alert_id, kind, to_status, note) VALUES (?, 'criado', 'novo', ?)",
@@ -233,5 +239,9 @@ def sync_alerts(app, data: dict, ids: list[int]) -> None:
                            "VALUES (?, 'reaberto', 'resolvido', 'novo', ?)", (row["id"], REOPEN_NOTE))
     db.execute("UPDATE apps SET alerts_version = ? WHERE id = ?", (app["version"], app["id"]))
     db.commit()
+    from . import blocking
+
+    for kind, ip, alert_id, title in to_block:
+        blocking.auto(app, kind, ip, alert_id, title)
     if pending:
         notify.wake()

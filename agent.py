@@ -22,6 +22,9 @@ Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+)
   Só saem o caminho, o hash e o que mudou de nomes de conta e de chaves públicas: nunca o
   conteúdo dos arquivos (o shadow, por exemplo, nunca sai do servidor).
 - Com --isca, vigia um arquivo isca: quem o abrir (um invasor procurando senhas) é avisado.
+- Com --bloquear, aplica no firewall (nftables, tabela própria "inet log_analyzer") a lista de
+  IPs bloqueados pelo painel. Recebe só a lista, nunca comandos, e confere cada IP; nunca
+  bloqueia o próprio Log Analyzer nem endereços locais. Desfazer: nft delete table inet log_analyzer.
 
 Prefira passar a chave pela variável LA_CHAVE: um argumento na linha de comando
 aparece para outros usuários em `ps`.
@@ -33,8 +36,10 @@ import argparse
 import base64
 import glob
 import hashlib
+import ipaddress
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -442,13 +447,118 @@ class FileWatch:
         return len(changes)
 
 
+# --- Bloqueio pelo painel ------------------------------------------------------------------------
+
+NFT_TABLE = "log_analyzer"
+
+
+class FirewallError(Exception):
+    pass
+
+
+def nft_script(ips, protect=()) -> tuple[str, list[str]]:
+    """(script do nft, IPs recusados). Tudo numa transação: ou a lista inteira entra, ou nada muda.
+
+    Só IPs de verdade entram (o servidor não consegue mandar outra coisa para o firewall), e
+    nunca loopback, multicast, link-local ou o endereço do próprio Log Analyzer (`protect`).
+    """
+    v4, v6, refused = [], [], []
+    protected = {ipaddress.ip_address(p) for p in protect}
+    for raw in ips:
+        try:
+            address = ipaddress.ip_address(str(raw))
+        except ValueError:
+            refused.append(str(raw)[:60])
+            continue
+        if address.is_loopback or address.is_multicast or address.is_link_local or address.is_unspecified \
+                or address in protected:
+            refused.append(str(address))
+            continue
+        (v4 if address.version == 4 else v6).append(str(address))
+    t = f"inet {NFT_TABLE}"
+    lines = [
+        f"add table {t}",
+        f"add set {t} bloqueados4 {{ type ipv4_addr; }}",
+        f"add set {t} bloqueados6 {{ type ipv6_addr; }}",
+        # input: o servidor; forward: contêineres (Docker publica portas pelo forward).
+        f"add chain {t} entrada {{ type filter hook input priority -10; policy accept; }}",
+        f"add chain {t} repasse {{ type filter hook forward priority -10; policy accept; }}",
+        f"flush chain {t} entrada",
+        f"flush chain {t} repasse",
+        f"add rule {t} entrada ip saddr @bloqueados4 drop",
+        f"add rule {t} entrada ip6 saddr @bloqueados6 drop",
+        f"add rule {t} repasse ip saddr @bloqueados4 drop",
+        f"add rule {t} repasse ip6 saddr @bloqueados6 drop",
+        f"flush set {t} bloqueados4",
+        f"flush set {t} bloqueados6",
+    ]
+    if v4:
+        lines.append(f"add element {t} bloqueados4 {{ {', '.join(v4)} }}")
+    if v6:
+        lines.append(f"add element {t} bloqueados6 {{ {', '.join(v6)} }}")
+    return "\n".join(lines) + "\n", refused
+
+
+def apply_blocks(ips, protect=()) -> list[str]:
+    """Aplica a lista no firewall. Devolve os IPs recusados. Lança FirewallError se o nft falhar."""
+    script, refused = nft_script(ips, protect)
+    try:
+        result = subprocess.run(["nft", "-f", "-"], input=script, text=True, capture_output=True, timeout=30)
+    except FileNotFoundError:
+        raise FirewallError("nft não encontrado: instale o pacote nftables") from None
+    except subprocess.TimeoutExpired:
+        raise FirewallError("o nft demorou demais") from None
+    if result.returncode != 0:
+        first = (result.stderr or "erro desconhecido").strip().splitlines()[0][:150]
+        hint = " (o agente precisa de CAP_NET_ADMIN: use o serviço com bloqueio)" if "ermission" in first else ""
+        raise FirewallError(first + hint)
+    return refused
+
+
+def server_addresses(server: str) -> tuple[str, ...]:
+    """Os IPs do próprio Log Analyzer: nunca entram no bloqueio (o desbloqueio vem dele)."""
+    host = urlparse(server).hostname or ""
+    try:
+        return tuple({info[4][0].split("%")[0] for info in socket.getaddrinfo(host, None)})
+    except OSError:
+        return ()
+
+
+class Blocker:
+    """Guarda a versão aplicada e o estado, que vão em cada envio ao servidor."""
+
+    def __init__(self, server: str):
+        self.protect = server_addresses(server)
+        self.applied, self.status = -1, "iniciando"
+
+    def headers(self) -> dict:
+        return {"X-LA-Block-Applied": str(self.applied), "X-LA-Block-Status": self.status}
+
+    def handle(self, reply: dict) -> None:
+        wanted = reply.get("bloqueios") if isinstance(reply, dict) else None
+        if not isinstance(wanted, dict) or not isinstance(wanted.get("ips"), list):
+            return
+        try:
+            refused = apply_blocks(wanted["ips"][:10_000], self.protect)
+        except FirewallError as err:
+            self.status = f"erro: {err}"
+            print(f"Bloqueio: {err}", file=sys.stderr)
+            return
+        self.applied = int(wanted.get("versao", -1))
+        self.status = f"ok ({len(wanted['ips']) - len(refused)} IPs)" + (
+            f"; recusados: {', '.join(refused[:5])}" if refused else "")
+        print(f"{time.strftime('%H:%M:%S')}  bloqueio: {self.status}", flush=True)
+
+
 def send(server: str, key: str, lines: list[str], timeout: float = 20,
-         event: tuple[str, str] | None = None, heartbeat: int | None = None) -> int:
+         event: tuple[str, str] | None = None, heartbeat: int | None = None,
+         extra_headers: dict | None = None) -> dict:
     """Envia as linhas (pode ser nenhuma: vira só sinal de vida). event: (tipo, detalhe) do arquivo."""
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "text/plain; charset=utf-8",
                "User-Agent": USER_AGENT}
     if heartbeat:
         headers["X-LA-Heartbeat"] = str(heartbeat)
+    headers.update(extra_headers or {})
     if event:
         headers["X-LA-Event"] = event[0]
         headers["X-LA-Event-Detail"] = event[1].encode("ascii", "replace").decode()[:200]
@@ -460,7 +570,8 @@ def send(server: str, key: str, lines: list[str], timeout: float = 20,
     )
     try:
         with _OPENER.open(request, timeout=timeout) as response:
-            return json.load(response).get("recebidas", 0)
+            reply = json.load(response)
+            return reply if isinstance(reply, dict) else {}
     except urllib.error.HTTPError as err:
         if err.code == 401:
             raise InvalidKey from err
@@ -470,10 +581,12 @@ def send(server: str, key: str, lines: list[str], timeout: float = 20,
 
 
 def run(server: str, key: str, log_path: str | None, interval: float, once: bool, from_end: bool,
-        journald: tuple[str, ...] | None = None, watch: tuple[str, ...] = (), canaries: tuple[str, ...] = ()) -> int:
+        journald: tuple[str, ...] | None = None, watch: tuple[str, ...] = (), canaries: tuple[str, ...] = (),
+        block: bool = False) -> int:
     """Lê o arquivo `log_path`, ou o journal (journald = identificadores) se ele for dado.
     Com `watch` ou `canaries`, também vigia arquivos críticos e iscas (FileWatch)."""
     files = FileWatch(server, key, watch, canaries) if watch or canaries else None
+    blocker = Blocker(server) if block else None
     source = "journald:" + ",".join(journald) if journald else log_path
     state_path = state_file(server, source)
     state = load_state(state_path)
@@ -516,8 +629,12 @@ def run(server: str, key: str, log_path: str | None, interval: float, once: bool
                 event = event or ("truncated", shrunk)
                 print(f"Atenção: {shrunk}. Avisando o Log Analyzer.", file=sys.stderr)
             if lines or event or (heartbeat and time.monotonic() - last_contact >= heartbeat):
-                received = send(server, key, lines, event=event, heartbeat=heartbeat)
+                reply = send(server, key, lines, event=event, heartbeat=heartbeat,
+                             extra_headers=blocker.headers() if blocker else None)
+                received = reply.get("recebidas", 0)
                 last_contact, event = time.monotonic(), None
+                if blocker:
+                    blocker.handle(reply)
                 if lines:
                     noun = "linha enviada" if received == 1 else "linhas enviadas"
                     print(f"{time.strftime('%H:%M:%S')}  {received} {noun}", flush=True)
@@ -571,6 +688,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="mais um arquivo (ou padrão com *) para vigiar; repita para vários")
     parser.add_argument("--isca", action="append", metavar="CAMINHO",
                         help="arquivo isca: quem o abrir é avisado (crie o arquivo antes; rearme com touch)")
+    parser.add_argument("--bloquear", action="store_true",
+                        help="aplica no firewall (nftables) os IPs bloqueados pelo painel; precisa de CAP_NET_ADMIN")
     parser.add_argument("--chave", help="chave da aplicação (prefira a variável LA_CHAVE)")
     parser.add_argument("--intervalo", type=float, default=5, help="segundos entre verificações (padrão: 5)")
     parser.add_argument("--uma-vez", action="store_true", help="envia o que houver de novo e sai")
@@ -598,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
         journald = tuple(args.identificador or JOURNAL_IDENTIFIERS) if args.journald else None
         watch = (WATCH_DEFAULT if args.vigiar else ()) + tuple(args.vigiar_arquivo or ())
         return run(args.servidor, key, args.arquivo, args.intervalo, args.uma_vez, args.do_fim, journald,
-                   watch, tuple(os.path.abspath(p) for p in args.isca or ()))
+                   watch, tuple(os.path.abspath(p) for p in args.isca or ()), args.bloquear)
     except KeyboardInterrupt:
         return 0
 

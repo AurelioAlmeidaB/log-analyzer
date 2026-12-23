@@ -26,6 +26,7 @@
   </section>
   <section class="card">
     <h2>Bloquear este IP</h2>
+    {% set alert_id = None %}{% include "blocking/_form.html" %}
     <p class="sub field">No servidor atacado, escolha um. Bloquear não substitui corrigir a falha: o atacante pode voltar de outro IP.</p>
     <div class="copy field"><pre id="block-cmd">{{ commands|join("\n") }}</pre><button class="btn small" type="button" data-copy="block-cmd">Copiar</button></div>
   </section>

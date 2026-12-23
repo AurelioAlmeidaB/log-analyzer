@@ -6,7 +6,7 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![358 testes](https://img.shields.io/badge/testes-358-2ea44f)
+![379 testes](https://img.shields.io/badge/testes-379-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
@@ -413,6 +413,7 @@ O agente (`agent.py`) usa só a biblioteca padrão e:
 | `--journald` | lê o journal do systemd em vez de um arquivo (servidores sem `/var/log/auth.log`: Fedora, Arch, RHEL, Debian mínimo) |
 | `--vigiar` | confere a cada 5 min os arquivos críticos (passwd, shadow, sudoers, chaves SSH, cron, serviços, ld.so.preload); só saem caminho, hash e nomes de conta e chaves que mudaram |
 | `--vigiar-arquivo CAMINHO` | mais um arquivo (ou padrão com `*`) para vigiar |
+| `--bloquear` | aplica no firewall (nftables, tabela própria) os IPs bloqueados pelo painel; precisa de `CAP_NET_ADMIN` |
 | `--isca CAMINHO` | arquivo isca: quem o abrir é avisado (rearme com `touch`) |
 | `--identificador NOME` | com `--journald`: programa a ler (repita para vários; padrão: sshd, sudo, su, useradd, usermod, passwd...) |
 
@@ -557,6 +558,45 @@ O que os logs não mostram.
 
 Só administradores veem o texto das iscas: o analista sabe que elas existem, mas não quais são, e o texto também não vai no histórico nem nos avisos.
 
+### Bloqueio pelo painel
+
+Um clique em **Bloquear em todos os servidores**, no alerta, na resposta ao incidente ou em *Bloqueios*, bloqueia o IP em todos os servidores da organização em até 1 minuto. O prazo pode ser 24 horas, 7 dias, 30 dias ou até desbloquear.
+
+- **O agente recebe só a lista de IPs, nunca comandos:** com `--bloquear`, ele a aplica numa tabela própria do nftables (`inet log_analyzer`), numa transação só, sem mexer nas regras do servidor. Cada IP é conferido antes de entrar no firewall.
+- **Proteções:**
+  - IP da rede interna é recusado;
+  - o seu IP e o de quem da equipe está conectado são recusados;
+  - o agente nunca bloqueia o próprio Log Analyzer, senão não receberia o desbloqueio;
+  - `sudo nft delete table inet log_analyzer` desfaz tudo na hora.
+- **Bloqueio automático** (desligado por padrão): invasões e iscas que chegam pelo agente bloqueiam o IP por 7 dias, sozinhas.
+- **Testado num firewall de verdade** (nftables num namespace de rede):
+  - o IP bloqueado é cortado e os outros continuam passando;
+  - aplicar de novo não duplica regras;
+  - desbloquear libera.
+- **No servidor**, o serviço "com bloqueio pelo painel" ganha só a permissão de rede (`CAP_NET_ADMIN`), sem virar root.
+
+### Primeira vez de um IP numa conta
+
+Senha vazada entra sem brute force: o login simplesmente dá certo. O Log Analyzer aprende de onde cada conta costuma entrar (SSH, banco, formulário do site) e alerta quando ela entra de um lugar novo. É **alto** para root, admin, postgres e parecidas, e **médio** para as outras.
+
+Para não virar barulho:
+
+- a primeira análise e os uploads só ensinam;
+- a mesma rede (/24 ou /48) não conta como nova;
+- um login de invasão não gera alerta duplicado, e o IP do atacante nunca vira lugar "conhecido";
+- IPs não vistos há um ano são esquecidos.
+
+### Resumo semanal
+
+Toda segunda às 8h (no fuso de `LA_FUSO`), por e-mail e Telegram:
+
+- alertas novos e resolvidos na semana, e os críticos pelo título;
+- o que está aberto agora e os IPs bloqueados;
+- linhas recebidas e o estado do agente de cada aplicação;
+- a prontidão da organização.
+
+Mostra que o monitoramento está vivo mesmo numa semana tranquila. Leva só números e títulos, sem IP, conta ou linha de log. A página Avisos tem a prévia e o botão *Mandar agora para mim*. O primeiro resumo sai na segunda depois da instalação, com uma semana inteira de dados.
+
 ### Investigar um incidente
 
 Quando um amigo é atacado, o que estava no log precisa continuar valendo como prova.
@@ -678,12 +718,12 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 358 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 379 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
 | Interface no navegador | Chromium de verdade (Playwright) cadastra com 2FA, envia log, abre o painel, faz a triagem, baixa evidências e confere as telas no celular; qualquer erro de JavaScript ou da CSP reprova |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**358 testes:**
+**379 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -700,6 +740,7 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_log_types.py` | 18 | MySQL, MariaDB e PostgreSQL (formatos de data, IP no prefixo, rede interna), WordPress, journald com um `journalctl` falso (cursor, lotes, erros) |
 | `test_db_apps.py` | 4 | aplicação de banco de dados de ponta a ponta e a migração que a permite sem perder dados |
 | `test_watch.py` | 21 | arquivos críticos (UID 0, chave nova, ld.so.preload, arquivo sem permissão de leitura, conteúdo que nunca sai), iscas de credencial, endereço e arquivo, separação por organização |
+| `test_response.py` | 21 | bloqueio (só IPs entram no firewall, proteções, agente recebe só a lista, automático, permissões), IP novo numa conta (aprende, mesma rede, invasão não ensina), resumo semanal (segunda 8h, uma vez por semana, sem detalhe privado) |
 | `test_leaks.py` | 9 | todas as rotas como anônimo e como outra organização, sem cache, token fora do endereço, avisos sem detalhe privado, e-mail mascarado no log, excluir a própria conta, limpeza de dados velhos |
 | `test_incident.py` | 14 | veredito (provável, confirmada, sinais de cautela), fases e gráfico, passos do roteiro, invasão só fecha com revisão, relatório, invasões em andamento, prontidão, aviso de invasão confirmada |
 | `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
@@ -806,6 +847,9 @@ webapp/
   evidence.py             pacote de evidências, tudo de um IP, comandos de bloqueio
   incident.py             resposta a incidentes: veredito, fases do ataque, roteiro, revisão, relatório, guia
   watch.py                arquivos críticos vigiados pelo agente e iscas
+  blocking.py             bloqueio pelo painel: lista de IPs por organização, proteções, automático
+  logins.py               de onde cada conta costuma entrar; alerta de IP novo
+  weekly.py               resumo semanal por e-mail e Telegram
   playbooks.py            roteiros de resposta por tipo de invasão (conter, investigar, erradicar, recuperar, aprender)
   privacy.py              retenção, exportação e exclusão dos dados da organização
   backup.py               backup cifrado: criar, conferir e restaurar
@@ -817,7 +861,7 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    358 testes (unittest)
+tests/                    379 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 sample_mysql.log, sample_postgres.log  logs de banco de dados de exemplo

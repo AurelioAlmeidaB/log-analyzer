@@ -333,6 +333,41 @@ CREATE TABLE canaries (
 );
 """
 
+# Versão 11: IPs de onde cada conta costuma entrar (logins.py), bloqueios pelo painel (blocking.py)
+# e o resumo semanal (weekly.py).
+MIGRATIONS[11] = """
+CREATE TABLE known_logins (
+    app_id     INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    account    TEXT NOT NULL,
+    ip         TEXT NOT NULL,
+    first_seen TEXT,                      -- data no log
+    last_seen  TEXT,
+    count      INTEGER NOT NULL DEFAULT 1,
+    seen_at    REAL NOT NULL,             -- quando o Log Analyzer viu por último (para esquecer)
+    PRIMARY KEY (app_id, account, ip)
+);
+
+CREATE TABLE blocks (
+    id         INTEGER PRIMARY KEY,
+    org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    ip         TEXT NOT NULL,
+    reason     TEXT NOT NULL DEFAULT '',
+    alert_id   INTEGER REFERENCES alerts(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,   -- NULL: bloqueio automático
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at REAL,                                              -- NULL: até alguém desbloquear
+    UNIQUE (org_id, ip)
+);
+ALTER TABLE orgs ADD COLUMN block_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orgs ADD COLUMN auto_block INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE apps ADD COLUMN block_applied INTEGER;               -- versão da lista que o agente aplicou
+ALTER TABLE apps ADD COLUMN block_status TEXT NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN block_seen_at REAL;
+
+ALTER TABLE notify_settings ADD COLUMN weekly INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE notify_settings ADD COLUMN weekly_sent_at REAL NOT NULL DEFAULT 0;
+"""
+
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:

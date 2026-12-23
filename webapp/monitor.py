@@ -353,7 +353,11 @@ def ingest():
     if event in LOG_EVENTS:
         detail = "".join(c for c in request.headers.get("X-LA-Event-Detail", "")[:200] if c.isprintable())
         notify.raise_integrity(app, "log_cleared", LOG_EVENTS[event] + (f" Agente: {detail}." if detail else ""))
-    return jsonify(recebidas=received)
+    from . import blocking
+
+    reply = blocking.agent_exchange(app, request.headers.get("X-LA-Block-Applied"),
+                                    request.headers.get("X-LA-Block-Status"))
+    return jsonify(recebidas=received, **reply)
 
 
 @bp.route("/saude")

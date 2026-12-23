@@ -163,7 +163,12 @@ def check_lines(app, rows: list) -> int:
             what = "tentou usar a credencial isca" if canary["kind"] == "credencial" else "visitou o endereço isca"
             # Sem o texto da isca na nota: o histórico é visto por toda a equipe (e o aviso sai
             # para fora); quem precisa do texto o encontra na página de iscas, só para admins.
-            notify.raise_alert(app, kind, ip, f"Isca \"{canary['label']}\": {ip} {what}.", line_id=row["id"])
+            alert_id = notify.raise_alert(app, kind, ip, f"Isca \"{canary['label']}\": {ip} {what}.",
+                                          line_id=row["id"])
+            if ip != notify.INTEGRITY_IP:
+                from . import blocking
+
+                blocking.auto(app, kind, ip, alert_id, f"isca {canary['label']}")
             db.execute("UPDATE canaries SET triggered = triggered + 1, last_triggered_at = CURRENT_TIMESTAMP "
                        "WHERE id = ?", (canary["id"],))
             db.commit()

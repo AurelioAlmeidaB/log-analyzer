@@ -116,7 +116,8 @@
 {% if block %}
 <section class="card mt" id="bloquear">
   <h2>Bloquear {{ alert.ip }}</h2>
-  <p class="sub field">No servidor atacado, escolha um. Bloquear ganha tempo, mas não fecha a porta por onde ele entrou.</p>
+  {% set ip, alert_id = alert.ip, alert.id %}{% include "blocking/_form.html" %}
+  <p class="sub field">Ou, num servidor sem o agente de bloqueio, escolha um destes. Bloquear ganha tempo, mas não fecha a porta por onde ele entrou.</p>
   <div class="copy field"><pre id="block-cmd">{{ block|join("\n") }}</pre><button class="btn small" type="button" data-copy="block-cmd">Copiar</button></div>
 </section>
 {% endif %}

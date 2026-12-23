@@ -114,6 +114,7 @@
   {% set block = block_commands(alert.ip) %}
   {% if block %}
   <h3 class="field">Bloquear {{ alert.ip }}</h3>
+  {% set ip, alert_id = alert.ip, alert.id %}{% include "blocking/_form.html" %}
   <p class="sub">No servidor atacado, escolha um. O atacante pode voltar de outro IP: bloquear não substitui corrigir.</p>
   <div class="copy field"><pre id="block-cmd">{{ block|join("\n") }}</pre><button class="btn small" type="button" data-copy="block-cmd">Copiar</button></div>
   {% endif %}

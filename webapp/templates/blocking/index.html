@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Bloqueios{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Bloqueios</h1>
+  <p class="sub">IPs bloqueados em todos os servidores de {{ g.org.name }} que têm o agente com <code>--bloquear</code>. O agente recebe só a lista, nunca comandos.</p></div></div>
+
+<div class="two">
+  {% if can_block %}
+  <section class="card">
+    <h2>Bloquear um IP</h2>
+    <form method="post" action="{{ url_for('blocking.create') }}" class="stack field">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div><label for="ip">IP</label><input id="ip" name="ip" type="text" required maxlength="45" placeholder="203.0.113.5" autocomplete="off"></div>
+      <div><label for="duracao">Por quanto tempo</label>
+        <select id="duracao" name="duracao">{% for key, (_, label) in durations.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="motivo">Motivo</label><input id="motivo" name="motivo" type="text" maxlength="200" placeholder="Ex.: varredura no site"></div>
+      <div><button class="btn primary" type="submit">Bloquear</button></div>
+    </form>
+    <p class="hint">Recusados por segurança: IP da rede interna, o seu ({{ me }}) e o de quem da equipe está conectado.</p>
+  </section>
+  {% endif %}
+  <section class="card">
+    <h2>Bloqueio automático</h2>
+    <p class="field">{% if org.auto_block %}<span class="level-pill provavel">Ligado</span> Invasões (confirmadas ou prováveis) e iscas que chegam pelo agente bloqueiam o IP por 7 dias, sozinhas.
+      {% else %}<span class="level-pill tentativa">Desligado</span> Ninguém é bloqueado sem alguém clicar.{% endif %}</p>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('blocking.toggle_auto') }}" class="field">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="auto" value="{{ '0' if org.auto_block else '1' }}">
+      <button class="btn" type="submit">{{ "Desligar" if org.auto_block else "Ligar bloqueio automático" }}</button>
+    </form>
+    {% endif %}
+    <p class="hint">Bloquear sozinho corta o atacante em segundos, de madrugada inclusive. As mesmas proteções valem: IP interno e da equipe nunca.</p>
+  </section>
+</div>
+
+<section class="card mt">
+  <h2>IPs bloqueados</h2>
+  {% if blocks %}
+  <div class="table-wrap field"><table>
+    <thead><tr><th>IP</th><th>Motivo</th><th>Por</th><th>Até</th><th></th></tr></thead>
+    <tbody>
+    {% for b in blocks %}
+      <tr><td class="mono"><a href="{{ url_for('evidence.timeline', ip=b.ip) }}">{{ b.ip }}</a></td>
+        <td>{{ b.reason }}{% if b.alert_id %} · <a href="{{ url_for('alerts.detail', alert_id=b.alert_id) }}">alerta #{{ b.alert_id }}</a>{% endif %}</td>
+        <td>{{ b.email or "automático" }}</td>
+        <td class="nowrap">{% if b.expires_at %}{{ b.expires_at|epoch_text }}{% else %}desbloquear à mão{% endif %}</td>
+        <td class="num">{% if can_block %}<form method="post" action="{{ url_for('blocking.remove', block_id=b.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn small" type="submit">Desbloquear</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted field">Nenhum IP bloqueado.</p>{% endif %}
+</section>
+
+<section class="card mt">
+  <h2>Servidores</h2>
+  <div class="table-wrap field"><table>
+    <thead><tr><th>Aplicação</th><th>Bloqueio</th></tr></thead>
+    <tbody>{% for a, (level, text) in agents %}<tr><td><a href="{{ url_for('monitor.detail', app_id=a.id) }}">{{ a.name }}</a></td>
+      <td><span class="dot {{ level }}" aria-hidden="true"></span>{{ text }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="hint">Para ligar num servidor, use o serviço "com bloqueio pelo painel" da página da aplicação. Desfazer tudo na hora, no servidor: <code>sudo nft delete table inet log_analyzer</code>.</p>
+</section>
+{% endblock %}

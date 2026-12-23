@@ -69,6 +69,9 @@ def prune(now: float) -> None:
     db.execute("DELETE FROM password_resets WHERE expires_at < ? OR used_at IS NOT NULL", (now - 86400,))
     db.execute("DELETE FROM invitations WHERE accepted_at IS NULL AND expires_at < ?", (now - 30 * 86400,))
     db.execute("DELETE FROM audit_events WHERE at < datetime(?, 'unixepoch', ?)", (now, f"-{AUDIT_KEEP_DAYS} days"))
+    from . import logins
+
+    logins.prune(now)
     db.commit()
 
 

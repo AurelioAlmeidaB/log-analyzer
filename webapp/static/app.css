@@ -316,3 +316,5 @@ textarea { width: 100%; font: inherit; color: var(--ink); background: var(--page
   .report { font-size: 12px; }
   .level-pill { border: 1px solid #000; }
 }
+
+.weekly-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 8px 0 0; }

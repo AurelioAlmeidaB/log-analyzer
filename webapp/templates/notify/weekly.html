@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Resumo da semana{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><p class="muted"><a href="{{ url_for('notify.index') }}">Avisos</a> /</p>
+    <h1>Resumo da semana</h1>
+    <p class="sub">Prévia do que vai toda segunda às 8h para quem recebe avisos (e para o Telegram). Só números e títulos: nada de IP, conta ou linha de log.</p></div>
+  <form method="post" action="{{ url_for('weekly.send_me') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn" type="submit">Mandar agora para mim</button>
+  </form>
+</div>
+<section class="card">
+  <p class="small muted">Assunto: {{ subject }}</p>
+  <pre class="weekly-text">{{ text }}</pre>
+</section>
+{% endblock %}

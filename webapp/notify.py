@@ -48,7 +48,7 @@ SEVERITY_CHOICES = {
 SILENCE_CHOICES = {10: "10 minutos", 30: "30 minutos", 60: "1 hora", 180: "3 horas", 0: "Não avisar"}
 ICONS = {"critico": "🔴", "alto": "🟠", "medio": "🟡", "baixo": "⚪"}
 DEFAULTS = {"min_severity": "critico", "email_enabled": 1, "telegram_token": None, "telegram_chat": None,
-            "telegram_name": "", "silence_minutes": 30, "last_attempt_at": 0.0}
+            "telegram_name": "", "silence_minutes": 30, "last_attempt_at": 0.0, "weekly": 1, "weekly_sent_at": 0.0}
 INTEGRITY_TYPES = ("agent_silent", "log_cleared")
 INTEGRITY_IP = "-"            # alertas de integridade não têm IP de atacante
 # Alertas cujo detalhe (contas, chaves públicas, caminhos, iscas) fica só dentro do sistema.
@@ -144,7 +144,8 @@ def raise_integrity(app, kind: str, note: str, now: float | None = None) -> None
     raise_alert(app, kind, INTEGRITY_IP, note, now=now)
 
 
-def raise_alert(app, kind: str, ip: str, note: str, line_id: int | None = None, now: float | None = None) -> int:
+def raise_alert(app, kind: str, ip: str, note: str, line_id: int | None = None, now: float | None = None,
+                always_notify: bool = True) -> int:
     """Alerta que não vem da análise do log (agente, arquivos, iscas): cria ou repete, e sempre avisa.
 
     Um resolvido reabre; um falso positivo só registra a ocorrência. Devolve o id do alerta.
@@ -153,22 +154,25 @@ def raise_alert(app, kind: str, ip: str, note: str, line_id: int | None = None, 
     db = get_db()
     info = REMEDIATION[kind]
     when = local_time(now)
+    # Integridade e iscas sempre avisam; o resto respeita a gravidade escolhida pela organização.
+    pending = "novo" if always_notify or worth_notifying(info["severity"], settings(app["org_id"])["min_severity"]) \
+        else None
     row = db.execute("SELECT * FROM alerts WHERE app_id = ? AND type = ? AND ip = ?", (app["id"], kind, ip)).fetchone()
     if row is None:
         evidence = json.dumps([line_id] if line_id else [])
         cur = db.execute(
             "INSERT INTO alerts (app_id, type, ip, severity, title, occurrences, first_time, last_time, "
             "evidence_ids, ip_count, ip_list, notify_reason, last_line_id, status_line_id) "
-            "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 'novo', ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
             (app["id"], kind, ip, info["severity"], info["title"], when, when, evidence,
-             0 if ip == INTEGRITY_IP else 1, json.dumps([] if ip == INTEGRITY_IP else [ip]), line_id, line_id))
+             0 if ip == INTEGRITY_IP else 1, json.dumps([] if ip == INTEGRITY_IP else [ip]), pending, line_id, line_id))
         alert_id = cur.lastrowid
         _event(alert_id, "criado", note, None, "novo")
     else:
         alert_id = row["id"]
-        status, reason = row["status"], "novo"
+        status, reason = row["status"], pending
         if status == "resolvido":
-            status, reason = "novo", "reaberto"
+            status, reason = "novo", "reaberto" if pending else None
             _event(alert_id, "reaberto", note, "resolvido", "novo")
         elif status == "falso_positivo":       # a equipe já disse que isso é esperado: só registra
             reason = None
@@ -383,6 +387,10 @@ def run_once(now: float | None = None) -> None:
     check_silence(now)
     send_pending(now)
     integrity.check_due(now)          # depois dos avisos: a verificação diária não atrasa nenhum
+    from . import blocking, weekly
+
+    blocking.expire(now)
+    weekly.send_due(now)
     from . import privacy
 
     privacy.apply_retention(now)
@@ -491,7 +499,8 @@ def configure():
     if severity not in SEVERITY_CHOICES or silence not in SILENCE_CHOICES:
         abort(400)
     email = request.form.get("email_enabled") == "1"
-    _save(min_severity=severity, silence_minutes=silence, email_enabled=int(email))
+    weekly = request.form.get("weekly") == "1"
+    _save(min_severity=severity, silence_minutes=silence, email_enabled=int(email), weekly=int(weekly))
     audit("avisos_configurados", f"gravidade mínima {SEVERITY_LABELS[severity]}, agente parado: "
                                  f"{SILENCE_CHOICES[silence]}, e-mail {'ligado' if email else 'desligado'}")
     get_db().commit()

@@ -505,6 +505,9 @@ def auth_report(spec: dict, parsed: dict, threshold: int) -> dict:
         "verdict": verdict,
         "kpis": kpis,
         "alerts": alerts,
+        # Logins aceitos (conta, IP, linha): a aplicação web aprende de onde cada conta costuma entrar.
+        "logins": [{"user": e["user"], "ip": e["ip"], "line": e["line"], "time": e["time"]}
+                   for e in events if e["status"] == "accepted"],
         "bruteforce": bruteforce,
         "attackers": attackers,
         "accounts": accounts,
@@ -824,6 +827,8 @@ def analyze_web_lines(lines: list[str], threshold: int = DEFAULT_THRESHOLD) -> d
     embedded, note = embed_lines(records, critical_lines, lambda r: r["k"] not in ("normal", "other"))
     return {
         "kind": "web",
+        "logins": [{"user": e["path"].split("?", 1)[0][:80], "ip": e["ip"], "line": e["n"], "time": e["time"]}
+                   for e in events if e["login"] == "success"],
         "hosts": [],
         "targets": [],
         "period": {"start": times[0] if times else None, "end": times[-1] if times else None},
@@ -1009,6 +1014,7 @@ def slim(data: dict) -> dict:
         data["attackers_note"] = (f"Mostrando os {MAX_EMBEDDED_ATTACKERS} IPs mais graves de "
                                   f"{len(attackers):,}".replace(",", ".") + ". A lista completa está no relatório JSON.")
     data["findings"] = [{k: v for k, v in f.items() if k != "per_ip"} for f in data.get("findings", [])]
+    data.pop("logins", None)             # só a aplicação web usa (IP novo numa conta)
     return data
 
 

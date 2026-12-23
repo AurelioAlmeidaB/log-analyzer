@@ -386,6 +386,29 @@ REMEDIATION = {
             "sudo journalctl --since '2 hours ago' | grep -iE 'sshd|sudo'",
         ],
     },
+    "new_login_ip_privileged": {
+        "title": "Conta de administrador entrou de um IP novo",
+        "severity": "alto",
+        "why": ("Login aceito numa conta que manda no servidor (root, admin, postgres...), vindo de um lugar de onde "
+                "ela nunca tinha entrado. Pode ser a própria pessoa viajando, ou a senha ou a chave vazou."),
+        "steps": [
+            "Pergunte ao dono da conta se foi ele (e de onde).",
+            "Se não foi: troque a senha ou a chave na hora, derrube as sessões e trate como invasão.",
+            "Se foi, marque como resolvido: o IP passa a ser conhecido e não avisa de novo.",
+        ],
+        "commands": ["who -a                     # quem está conectado agora", "last -i | head -20"],
+    },
+    "new_login_ip": {
+        "title": "Conta entrou de um IP novo",
+        "severity": "medio",
+        "why": ("Login aceito vindo de um lugar de onde essa conta nunca tinha entrado. Na maioria das vezes é a "
+                "própria pessoa em outra rede; às vezes é senha vazada, que entra sem precisar de brute force."),
+        "steps": [
+            "Confirme com o dono da conta se foi ele.",
+            "Se não foi: troque a senha, derrube as sessões e veja o que a conta fez.",
+        ],
+        "commands": ["last -i | head -20"],
+    },
     "file_critical": {
         "title": "Mudança perigosa em arquivo do sistema",
         "severity": "critico",

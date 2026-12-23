@@ -94,11 +94,12 @@ Para cada amigo:
    - dá sinal de vida a cada minuto;
    - avisa se o log for zerado ou apagado;
    - avisa se mudarem contas, sudo, chaves SSH, cron, serviços ou o `ld.so.preload`.
-4. **Crie uma credencial isca** (página *Iscas*) e deixe o arquivo dela no servidor do amigo. Se alguém tentar usá-la, é invasão com certeza.
-5. **Equipe → Convidar** o amigo:
+4. **Se quiser bloquear pelo painel**, use o serviço "com bloqueio pelo painel" (precisa do pacote `nftables`). Teste: bloqueie um IP qualquer em *Bloqueios* e confira com `sudo nft list table inet log_analyzer`.
+5. **Crie uma credencial isca** (página *Iscas*) e deixe o arquivo dela no servidor do amigo. Se alguém tentar usá-la, é invasão com certeza.
+6. **Equipe → Convidar** o amigo:
    - *Administrador:* ele controla tudo;
    - *Analista SOC:* ele só vê e faz a triagem.
-6. **Avisos:** escolha a gravidade, ligue o Telegram e clique em **Enviar teste**.
+7. **Avisos:** escolha a gravidade, ligue o Telegram e clique em **Enviar teste**. O resumo semanal já vem ligado.
 
 ---
 

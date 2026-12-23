@@ -62,7 +62,7 @@ class NotifyTestCase(SecurityTestCase):
         return self.db().execute("SELECT COUNT(*) FROM alerts WHERE notify_reason IS NOT NULL").fetchone()[0]
 
     def configure(self, client=None, **fields):
-        data = {"min_severity": "critico", "silence_minutes": "30", "email_enabled": "1", **fields}
+        data = {"min_severity": "critico", "silence_minutes": "30", "email_enabled": "1", "weekly": "1", **fields}
         if data["email_enabled"] is None:
             del data["email_enabled"]
         return self.post("/avisos/config", data, client=client)

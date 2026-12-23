@@ -1,0 +1,19 @@
+{# Botão de bloqueio de um IP em todos os servidores (alerta e resposta ao incidente). #}
+{% set existing = block_for(ip) %}
+{% if existing %}
+<p class="field"><span class="level-pill provavel">Bloqueado</span>
+  em todos os servidores {% if existing.expires_at %}até {{ existing.expires_at|epoch_text }}{% else %}até alguém desbloquear{% endif %} · <a href="{{ url_for('blocking.page') }}">Bloqueios</a></p>
+{% elif can('triage') %}
+<form method="post" action="{{ url_for('blocking.create') }}" class="inline-form field">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="ip" value="{{ ip }}">
+  {% if alert_id %}<input type="hidden" name="alert_id" value="{{ alert_id }}">{% endif %}
+  <input type="hidden" name="voltar" value="{{ request.path }}">
+  <label class="visually-hidden" for="duracao-{{ ip }}">Por quanto tempo</label>
+  <select id="duracao-{{ ip }}" name="duracao">
+    <option value="24h">por 24 horas</option><option value="7d">por 7 dias</option><option value="30d">por 30 dias</option><option value="sempre">até desbloquear</option>
+  </select>
+  <button class="btn primary" type="submit">Bloquear {{ ip }} em todos os servidores</button>
+</form>
+<p class="hint">Os servidores com o agente de bloqueio (<code>--bloquear</code>) aplicam em até 1 minuto. Sem ele, use os comandos abaixo.</p>
+{% endif %}

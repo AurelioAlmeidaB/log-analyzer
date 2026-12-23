@@ -56,10 +56,12 @@
         <p class="hint">Quem invade costuma desligar o envio de logs. O agente dá sinal a cada minuto mesmo sem linhas novas.</p>
       </div>
       <label class="check"><input type="checkbox" name="email_enabled" value="1" {% if cfg.email_enabled %}checked{% endif %}> Enviar por e-mail para os membros que querem receber</label>
+      <label class="check"><input type="checkbox" name="weekly" value="1" {% if cfg.weekly %}checked{% endif %}> Resumo da semana toda segunda às 8h (<a href="{{ url_for('weekly.preview') }}">ver prévia</a>)</label>
       <p class="hint">Log apagado ou zerado no servidor sempre gera aviso. Um alerta marcado como falso positivo não avisa de novo.</p>
       <div><button class="btn primary" type="submit">Salvar</button></div>
     </form>
     {% else %}
+    <p class="field"><a class="btn small" href="{{ url_for('weekly.preview') }}">Ver o resumo da semana</a></p>
     <dl class="facts field">
       <dt>Ataques</dt><dd>{{ severity_choices[cfg.min_severity].partition(": ")[0] }}</dd>
       <dt>Agente sem sinal</dt><dd>{{ silence_choices[cfg.silence_minutes] }}</dd>

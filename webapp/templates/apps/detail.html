@@ -74,7 +74,7 @@ python3 agent.py --servidor {{ server }} --arquivo {{ log_hint }}{% if app.kind 
       <summary>Instalar como serviço (recomendado)</summary>
       <p class="hint">O agente volta sozinho quando o servidor reinicia, roda sem ser root (só com leitura dos logs) e a chave fica num arquivo que só o root lê. Sem isso, cada reinício vira um alerta de agente parado. O comando pede a chave: colada assim, ela não aparece na tela nem fica no histórico do terminal.</p>
       {% set unit = "log-analyzer-agent-" ~ app.id %}
-      <div class="copy field"><pre id="agent-service">sudo install -d /opt/log-analyzer
+      {% macro service(pre_id, block) %}<div class="copy field"><pre id="{{ pre_id }}">sudo install -d /opt/log-analyzer
 sudo curl -fsSo /opt/log-analyzer/agent.py {{ server }}/agent.py
 sudo install -m 600 /dev/null /etc/{{ unit }}.env
 read -rsp "Cole a chave da aplicação: " K; echo; printf 'LA_CHAVE=%s\n' "$K" | sudo tee /etc/{{ unit }}.env &gt;/dev/null; unset K
@@ -85,7 +85,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/log-analyzer/agent.py --servidor {{ server }} --arquivo {{ log_hint }}{% if app.kind == 'ssh' %} --vigiar{% endif %}
+ExecStart=/usr/bin/python3 /opt/log-analyzer/agent.py --servidor {{ server }} --arquivo {{ log_hint }}{% if app.kind == 'ssh' %} --vigiar{% endif %}{% if block %} --bloquear{% endif %}
 EnvironmentFile=/etc/{{ unit }}.env
 Environment=XDG_STATE_HOME=%S
 StateDirectory=log-analyzer-agent
@@ -95,13 +95,14 @@ DynamicUser=yes
 SupplementaryGroups=adm
 NoNewPrivileges=yes
 ProtectSystem=strict
-{% if app.kind == 'ssh' %}# --vigiar: lê (só lê) os arquivos críticos, inclusive os do root; o conteúdo nunca sai daqui
+{% set caps = (["CAP_DAC_READ_SEARCH"] if app.kind == 'ssh' else []) + (["CAP_NET_ADMIN"] if block else []) %}{% if app.kind == 'ssh' %}# --vigiar: lê (só lê) os arquivos críticos, inclusive os do root; o conteúdo nunca sai daqui
 ProtectHome=read-only
-AmbientCapabilities=CAP_DAC_READ_SEARCH
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH{% else %}ProtectHome=yes
-CapabilityBoundingSet={% endif %}
+{% else %}ProtectHome=yes
+{% endif %}{% if block %}# --bloquear: mexe só na tabela "inet log_analyzer" do nftables (desfazer: nft delete table inet log_analyzer)
+{% endif %}{% if caps %}AmbientCapabilities={{ caps|join(" ") }}
+{% endif %}CapabilityBoundingSet={{ caps|join(" ") }}
 PrivateTmp=yes
-RestrictAddressFamilies=AF_INET AF_INET6
+RestrictAddressFamilies=AF_INET AF_INET6{% if block %} AF_NETLINK{% endif %}
 Restart=always
 RestartSec=10
 
@@ -110,7 +111,13 @@ WantedBy=multi-user.target
 FIM
 sudo systemctl daemon-reload
 sudo systemctl enable --now {{ unit }}
-systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="button" data-copy="agent-service">Copiar</button></div>
+systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="button" data-copy="{{ pre_id }}">Copiar</button></div>{% endmacro %}
+      {{ service("agent-service", False) }}
+      <details class="field">
+        <summary>Com bloqueio pelo painel</summary>
+        <p class="hint">O mesmo serviço, que também aplica no firewall (nftables) os IPs bloqueados na página Bloqueios. Ganha só a permissão de mexer na rede (CAP_NET_ADMIN), não vira root, e só mexe na própria tabela. Precisa do pacote nftables.</p>
+        {{ service("agent-service-block", True) }}
+      </details>
     </details>
     {% if not server.startswith('https://') %}<p class="hint">Fora da sua máquina, use HTTPS: a chave e os logs viajam nesse endereço.</p>{% endif %}
   </section>

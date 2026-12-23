@@ -111,6 +111,13 @@ def create_app(config: dict | None = None) -> Flask:
     from . import watch
 
     app.register_blueprint(watch.bp)
+    from . import blocking
+
+    app.register_blueprint(blocking.bp)
+    blocking.init_app(app)
+    from . import weekly
+
+    app.register_blueprint(weekly.bp)
     app.jinja_env.globals["block_commands"] = evidence.block_commands
     app.jinja_env.filters["ago"] = monitor.time_ago
     app.jinja_env.filters["ago_epoch"] = monitor.epoch_ago

@@ -67,6 +67,9 @@ AUDIT_LABELS = {
     "incidente_relatorio": "gerou o relatório do incidente",
     "isca_criada": "criou a isca",
     "conta_excluida": "uma conta foi excluída:",
+    "ip_bloqueado": "bloqueou o IP",
+    "ip_desbloqueado": "desbloqueou o IP",
+    "bloqueio_automatico": "deixou o bloqueio automático",
     "isca_excluida": "excluiu a isca",
 }
 
