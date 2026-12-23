@@ -27,6 +27,7 @@
     <form method="post" action="{{ url_for('blocking.toggle_auto') }}" class="field">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="auto" value="{{ '0' if org.auto_block else '1' }}">
+      {% if not org.auto_block %}{% set confirm_id, confirm_optional = "auto", False %}{% include "_confirm_2fa.html" %}{% endif %}
       <button class="btn" type="submit">{{ "Desligar" if org.auto_block else "Ligar bloqueio automático" }}</button>
     </form>
     {% endif %}

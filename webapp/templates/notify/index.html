@@ -58,6 +58,7 @@
       <label class="check"><input type="checkbox" name="email_enabled" value="1" {% if cfg.email_enabled %}checked{% endif %}> Enviar por e-mail para os membros que querem receber</label>
       <label class="check"><input type="checkbox" name="weekly" value="1" {% if cfg.weekly %}checked{% endif %}> Resumo da semana toda segunda às 8h (<a href="{{ url_for('weekly.preview') }}">ver prévia</a>)</label>
       <p class="hint">Log apagado ou zerado no servidor sempre gera aviso. Um alerta marcado como falso positivo não avisa de novo.</p>
+{% set confirm_id, confirm_optional = "avisos", False %}{% include "_confirm_2fa.html" %}
       <div><button class="btn primary" type="submit">Salvar</button></div>
     </form>
     {% else %}
@@ -84,6 +85,7 @@
         </form>
         <form method="post" action="{{ url_for('notify.telegram_remove') }}" data-confirm="Desligar os avisos pelo Telegram? O token do bot é apagado.">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% set confirm_id, confirm_optional = "tg-desligar", False %}{% include "_confirm_2fa.html" %}
           <button class="btn" type="submit">Desligar Telegram</button>
         </form>
       </div>
@@ -92,10 +94,12 @@
       <div class="actions">
         <form method="post" action="{{ url_for('notify.telegram_chat') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% set confirm_id, confirm_optional = "tg-conversa", False %}{% include "_confirm_2fa.html" %}
           <button class="btn primary" type="submit">Encontrar conversa</button>
         </form>
         <form method="post" action="{{ url_for('notify.telegram_remove') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% set confirm_id, confirm_optional = "tg-cancelar", False %}{% include "_confirm_2fa.html" %}
           <button class="btn" type="submit">Cancelar</button>
         </form>
       </div>
@@ -109,6 +113,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="token">Token do bot</label>
         <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" required maxlength="100" placeholder="123456789:AAE…">
+{% set confirm_id, confirm_optional = "telegram", False %}{% include "_confirm_2fa.html" %}
         <div><button class="btn primary" type="submit">Conectar</button></div>
       </form>
     {% endif %}

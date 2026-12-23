@@ -32,7 +32,8 @@
               <select id="role-{{ m.id }}" name="role" {% if last_admin %}disabled title="A organização precisa de pelo menos um administrador"{% endif %}>
                 {% for key, label in roles.items() %}<option value="{{ key }}" {% if key == m.role %}selected{% endif %}>{{ label }}</option>{% endfor %}
               </select>
-              {% if not last_admin %}<button class="btn small" type="submit">Salvar</button>{% endif %}
+              {% if not last_admin %}<input class="code-input small-code" name="code_2fa" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="código" aria-label="Código do app autenticador (só para tornar administrador)" title="Código do app (só para tornar administrador)">
+              <button class="btn small" type="submit">Salvar</button>{% endif %}
             </form>
           </td>
           <td class="num">
@@ -62,6 +63,7 @@
           <option value="admin">Administrador: controle total</option>
         </select>
       </div>
+{% set confirm_id, confirm_optional = "convite", True %}{% include "_confirm_2fa.html" %}
       <button class="btn primary block" type="submit">Gerar link de convite</button>
     </form>
     {% if invitations %}
@@ -135,6 +137,7 @@
       <input id="confirm-org" name="confirm_name" type="text" autocomplete="off" required placeholder="{{ g.org.name }}">
       <label for="confirm-password">Sua senha</label>
       <input id="confirm-password" name="password" type="password" autocomplete="current-password" required>
+{% set confirm_id, confirm_optional = "excluir-org", False %}{% include "_confirm_2fa.html" %}
       <div><button class="btn danger" type="submit">Excluir organização e dados</button></div>
     </form>
   </div>

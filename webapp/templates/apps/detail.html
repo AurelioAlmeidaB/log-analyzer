@@ -109,10 +109,42 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 FIM
+# Atualização automática do agente: todo dia, só versão assinada e mais nova (roda como root,
+# mas o agente que fica rodando continua sem poder mudar o próprio código).
+sudo tee /etc/systemd/system/log-analyzer-atualizador.service &gt;/dev/null &lt;&lt;'FIM'
+[Unit]
+Description=Log Analyzer: atualiza o agente (só versão assinada e mais nova)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/log-analyzer/agent.py --atualizar --servidor {{ server }}
+ExecStartPost=/bin/systemctl try-restart log-analyzer-agent-*.service
+ProtectSystem=strict
+ReadWritePaths=/opt/log-analyzer
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+FIM
+sudo tee /etc/systemd/system/log-analyzer-atualizador.timer &gt;/dev/null &lt;&lt;'FIM'
+[Unit]
+Description=Log Analyzer: procura atualização do agente todo dia
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+FIM
 sudo systemctl daemon-reload
-sudo systemctl enable --now {{ unit }}
+sudo systemctl enable --now {{ unit }} log-analyzer-atualizador.timer
 systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="button" data-copy="{{ pre_id }}">Copiar</button></div>{% endmacro %}
       {{ service("agent-service", False) }}
+      <p class="hint">A atualização automática só aceita um agente assinado com a chave Ed25519 <code class="small">{{ signing_key }}</code> (a mesma publicada no README do projeto no GitHub) e de versão mais nova. Nem quem invadir este servidor consegue mandar um agente falso.</p>
       <details class="field">
         <summary>Com bloqueio pelo painel</summary>
         <p class="hint">O mesmo serviço, que também aplica no firewall (nftables) os IPs bloqueados na página Bloqueios. Ganha só a permissão de mexer na rede (CAP_NET_ADMIN), não vira root, e só mexe na própria tabela. Precisa do pacote nftables.</p>
@@ -147,7 +179,12 @@ systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="butt
     <dt>Linhas guardadas</dt><dd>{{ line_count }} (as 200 mil mais recentes)</dd>
     <dt>Último envio</dt><dd>{{ app.last_received_at|ago }}</dd>
     <dt>Limite de brute force</dt><dd>{{ app.threshold }} falhas seguidas</dd>
-    {% if can('manage_apps', app.my_role) %}<dt>Chave</dt><dd><code>{{ app.api_key_hint }}</code></dd>{% endif %}
+    {% if can('manage_apps', app.my_role) %}<dt>Chave</dt><dd><code>{{ app.api_key_hint }}</code> · limite de {{ limit_choices.get(app.max_lines_per_min, app.max_lines_per_min) }} linhas por minuto</dd>{% endif %}
+    <dt>Agente</dt><dd>{% if not app.agent_version %}<span class="muted">ainda não se apresentou</span>
+      {% elif outdated %}<span class="badge alto">versão {{ app.agent_version }}: desatualizado</span> a mais nova é a {{ agent_version }}.
+        {% if self_updates %}No servidor: <code>sudo systemctl start log-analyzer-atualizador</code> (ou espere a atualização diária).
+        {% else %}Esta versão não se atualiza sozinha: reinstale com os comandos acima.{% endif %}
+      {% else %}<span class="badge baixo">versão {{ app.agent_version }}</span> a mais nova{% endif %}</dd>
     <dt>Seu papel</dt><dd>{{ ROLE_LABELS[app.my_role] }}</dd>
     <dt>Selo de integridade</dt><dd>{% if app.chain_ok == 0 %}<span class="badge critico">Quebrado</span>{% elif app.chain_checked_at %}<span class="badge baixo">Intacto</span> · conferido {{ app.chain_checked_at|ago_epoch }}{% else %}conferido uma vez por dia{% endif %}</dd>
   </dl>
@@ -165,11 +202,20 @@ systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="butt
     <div class="stack">
       <form method="post" action="{{ url_for('monitor.rotate_key', app_id=app.id) }}" class="actions" data-confirm="Gerar nova chave? A atual para de funcionar na hora e o agente precisa ser atualizado.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% set confirm_id, confirm_optional = "chave", False %}{% include "_confirm_2fa.html" %}
         <button class="btn" type="submit">Gerar nova chave</button>
         <span class="muted">A chave atual para de funcionar na hora; atualize o agente.</span>
       </form>
+      <form method="post" action="{{ url_for('monitor.set_limit', app_id=app.id) }}" class="actions">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="limite">Limite da chave (linhas por minuto)</label>
+        <select id="limite" name="max_lines_per_min">{% for value, label in limit_choices.items() %}<option value="{{ value }}" {% if value == app.max_lines_per_min %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        <button class="btn" type="submit">Salvar limite</button>
+        <span class="muted">Uma chave vazada não inunda o sistema: o excesso é recusado (sem perder linhas do agente de verdade) e vira alerta.</span>
+      </form>
       <form method="post" action="{{ url_for('monitor.clear_lines', app_id=app.id) }}" class="actions" data-confirm="Apagar todas as linhas recebidas de {{ app.name }}? Não dá para desfazer.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% set confirm_id, confirm_optional = "limpar", False %}{% include "_confirm_2fa.html" %}
         <button class="btn" type="submit">Apagar as linhas recebidas</button>
         <span class="muted">A aplicação e a chave continuam.</span>
       </form>
@@ -177,6 +223,7 @@ systemctl status {{ unit }} --no-pager</pre><button class="btn small" type="butt
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="confirm_name">Para excluir, digite o nome da aplicação</label>
         <input id="confirm_name" name="confirm_name" type="text" autocomplete="off" placeholder="{{ app.name }}" required>
+{% set confirm_id, confirm_optional = "excluir-app", False %}{% include "_confirm_2fa.html" %}
         <div><button class="btn danger" type="submit">Excluir aplicação e logs</button></div>
       </form>
     </div>

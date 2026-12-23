@@ -493,7 +493,14 @@ def _save(**fields) -> None:
 @bp.route("/avisos/config", methods=["POST"])
 @login_required
 def configure():
+    """Quem calar os avisos (subir a gravidade, desligar o e-mail) precisa confirmar com o 2FA."""
+    from .auth import confirmation_problem
+
     require("manage_notify")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("notify.index"))
     severity = request.form.get("min_severity", "")
     silence = request.form.get("silence_minutes", type=int)
     if severity not in SEVERITY_CHOICES or silence not in SILENCE_CHOICES:
@@ -511,7 +518,13 @@ def configure():
 @bp.route("/avisos/telegram", methods=["POST"])
 @login_required
 def telegram_token():
+    from .auth import confirmation_problem
+
     require("manage_notify")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("notify.index"))
     token = request.form.get("token", "").strip()
     if not telegram.TOKEN_RE.match(token):
         flash("Esse não parece um token do @BotFather (algo como 123456789:AAE…). Copie o token inteiro.", "error")
@@ -525,7 +538,13 @@ def telegram_token():
 @bp.route("/avisos/telegram/conversa", methods=["POST"])
 @login_required
 def telegram_chat():
+    from .auth import confirmation_problem
+
     require("manage_notify")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("notify.index"))
     cfg = settings(g.org["id"])
     if not cfg["telegram_token"]:
         flash("Primeiro cole o token do bot.", "error")
@@ -553,7 +572,13 @@ def _find_chat(token: str):
 @bp.route("/avisos/telegram/remover", methods=["POST"])
 @login_required
 def telegram_remove():
+    from .auth import confirmation_problem
+
     require("manage_notify")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("notify.index"))
     _save(telegram_token=None, telegram_chat=None, telegram_name="")
     audit("telegram_removido")
     get_db().commit()

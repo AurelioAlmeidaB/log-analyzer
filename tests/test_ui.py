@@ -78,6 +78,7 @@ class UITestCase(unittest.TestCase):
         page.click("button[type=submit]")
         expect(page).to_have_url(re.compile("/2fa/configurar"))
         secret = page.locator("p.secret").first.text_content().replace(" ", "").strip()
+        self.secret = secret
         # Digitar o sexto número envia sozinho (app.js).
         page.fill("#code", totp.code_at(secret, totp.current_step()))
         expect(page.get_by_text("Já guardei, continuar")).to_be_visible()
@@ -166,6 +167,10 @@ class TestUI(UITestCase):
         page.click("nav >> text=Avisos")
         page.check("input[value=alto]")
         page.select_option("#silence", "60")
+        page.click("main >> text=Salvar")
+        expect(page.locator("text=Avisos atualizados")).to_have_count(0)    # sem o código, nem envia
+        expect(page.locator("#c2fa-avisos")).to_have_attribute("required", "")
+        page.fill("#c2fa-avisos", totp.code_at(self.secret, totp.current_step()))
         page.click("main >> text=Salvar")
         expect(page.locator("text=Avisos atualizados")).to_be_visible()
         expect(page.locator("input[value=alto]")).to_be_checked()

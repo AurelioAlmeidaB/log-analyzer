@@ -1,0 +1,5 @@
+{# Ações perigosas pedem o código do app de novo: um cookie roubado não basta. #}
+<div class="confirm-2fa">
+  <label for="c2fa-{{ confirm_id }}">Código do app autenticador{% if confirm_optional %} <span class="muted small">(só para tornar administrador)</span>{% endif %}</label>
+  <input class="code-input" id="c2fa-{{ confirm_id }}" name="code_2fa" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="000000" {% if not confirm_optional %}required{% endif %}>
+</div>

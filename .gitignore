@@ -10,3 +10,6 @@ htmlcov/
 # Configuração de produção (segredos)
 .env
 backups/
+# Chaves privadas (a de assinatura do agente fica em ~/.config/log-analyzer, nunca aqui)
+*.pem
+*.key

@@ -356,6 +356,9 @@ def readiness(org_id: int) -> list[dict]:
     servers = [a for a in apps if a["kind"] == "ssh"]
     unwatched = [a["name"] for a in servers if not a["fim_at"]]
     canaries = db.execute("SELECT COUNT(*) FROM canaries WHERE org_id = ?", (org_id,)).fetchone()[0]
+    from .monitor import agent_outdated
+
+    outdated = [a["name"] for a in apps if agent_outdated(a)]
     checks = [
         ("Os avisos chegam a alguém", bool(recipients or telegram),
          f"{len(recipients)} pessoa(s) por e-mail" + (" e Telegram" if telegram else "")
@@ -377,6 +380,8 @@ def readiness(org_id: int) -> list[dict]:
         ("Arquivos críticos vigiados nos servidores", bool(servers) and not unwatched,
          "sem servidores SSH" if not servers else
          ("sem --vigiar: " + ", ".join(unwatched) if unwatched else f"{len(servers)} servidor(es)"), "monitor.index"),
+        ("Agentes na versão mais nova", not outdated,
+         "desatualizados: " + ", ".join(outdated) if outdated else "ok", "monitor.index"),
         ("Pelo menos uma isca no lugar", canaries > 0,
          f"{canaries} isca(s)" if canaries else "a isca é o alerta mais certeiro de invasão", "watch.canaries_page"),
     ]

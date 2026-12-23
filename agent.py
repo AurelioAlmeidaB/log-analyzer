@@ -22,6 +22,8 @@ Roda no servidor que você quer monitorar. Só biblioteca padrão (Python 3.11+)
   Só saem o caminho, o hash e o que mudou de nomes de conta e de chaves públicas: nunca o
   conteúdo dos arquivos (o shadow, por exemplo, nunca sai do servidor).
 - Com --isca, vigia um arquivo isca: quem o abrir (um invasor procurando senhas) é avisado.
+- Com --atualizar (um timer do systemd roda todo dia), troca-se pela versão nova publicada, só
+  se ela estiver assinada com a chave Ed25519 embutida aqui e for mais nova que esta.
 - Com --bloquear, aplica no firewall (nftables, tabela própria "inet log_analyzer") a lista de
   IPs bloqueados pelo painel. Recebe só a lista, nunca comandos, e confere cada IP; nunca
   bloqueia o próprio Log Analyzer nem endereços locais. Desfazer: nft delete table inet log_analyzer.
@@ -39,6 +41,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -53,7 +56,8 @@ MAX_LINES_PER_BATCH = 5_000     # o servidor aceita até 10 mil
 MAX_LINE_BYTES = 8_192          # o servidor guarda no máximo isso de cada linha
 HEARTBEAT_SECONDS = 60          # sinal de vida quando não há linhas novas
 MISSING_ALERT_SECONDS = 120     # arquivo sumido por mais que isso não é rotação: avisa
-USER_AGENT = "log-analyzer-agent/1.2"
+AGENT_VERSION = "1.3"
+USER_AGENT = f"log-analyzer-agent/{AGENT_VERSION}"
 # journald: os programas que importam para o SSH (os mesmos que o auth.log reúne).
 JOURNAL_IDENTIFIERS = ("sshd", "sshd-session", "sudo", "su", "useradd", "usermod", "userdel", "passwd",
                        "chpasswd", "gpasswd")
@@ -75,6 +79,14 @@ class InvalidKey(Exception):
 
 class RedirectRefused(Exception):
     pass
+
+
+class Throttled(Exception):
+    """O servidor pediu para esperar (limite de envio da chave): as linhas não se perdem."""
+
+    def __init__(self, seconds: float):
+        super().__init__(seconds)
+        self.seconds = seconds
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -407,6 +419,12 @@ def post_json(server: str, key: str, path: str, payload: dict, timeout: float = 
     except urllib.error.HTTPError as err:
         if err.code == 401:
             raise InvalidKey from err
+        if err.code == 429:
+            try:
+                seconds = float(err.headers.get("Retry-After", "5"))
+            except ValueError:
+                seconds = 5.0
+            raise Throttled(min(max(seconds, 1.0), 60.0)) from err
         if 300 <= err.code < 400:
             raise RedirectRefused(err.headers.get("Location", "?")) from err
         raise
@@ -445,6 +463,143 @@ class FileWatch:
         for change in changes:
             print(f"Atenção: {change['path']} {change['change']}. Avisando o Log Analyzer.", file=sys.stderr)
         return len(changes)
+
+
+# --- Atualização assinada --------------------------------------------------------------------------
+#
+# O agente se atualiza sozinho (--atualizar, rodado por um timer do systemd como root), mas só
+# aceita um agent.py assinado com a chave Ed25519 abaixo e de versão MAIS NOVA. A chave privada
+# fica com quem publica o Log Analyzer, fora do servidor: mesmo quem invadir o servidor não
+# consegue mandar um agente falso para os servidores dos outros. Trocar de chave é publicar uma
+# versão nova, assinada com a chave antiga, que traz a chave nova aqui.
+
+AGENT_SIGNING_KEY = "f0pz9efZVp4U5ywQXEl0I5galyJV8HDkFcs9Swn8/AI="
+MAX_AGENT_BYTES = 2 * 1024 * 1024
+
+# Verificação Ed25519 de referência da RFC 8032 (seção 6), só biblioteca padrão. Só verifica:
+# não há segredo aqui, então tempo constante não importa.
+_P = 2 ** 255 - 19
+_Q = 2 ** 252 + 27742317777372353535851937790883648493
+
+
+def _inv(x: int) -> int:
+    return pow(x, _P - 2, _P)
+
+
+_D = -121665 * _inv(121666) % _P
+_SQRT_M1 = pow(2, (_P - 1) // 4, _P)
+
+
+def _recover_x(y: int, sign: int):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * _inv(_D * y * y + 1)
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P != 0:
+        x = x * _SQRT_M1 % _P
+    if (x * x - x2) % _P != 0:
+        return None
+    if (x & 1) != sign:
+        x = _P - x
+    return x
+
+
+_GY = 4 * _inv(5) % _P
+_GX = _recover_x(_GY, 0)
+_G = (_GX, _GY, 1, _GX * _GY % _P)
+
+
+def _add(a, b):
+    p1 = (a[1] - a[0]) * (b[1] - b[0]) % _P
+    p2 = (a[1] + a[0]) * (b[1] + b[0]) % _P
+    c = 2 * a[3] * b[3] * _D % _P
+    d = 2 * a[2] * b[2] % _P
+    e, f, g, h = p2 - p1, d - c, d + c, p2 + p1
+    return (e * f, g * h, f * g, e * h)
+
+
+def _mul(s: int, point):
+    result = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1:
+            result = _add(result, point)
+        point = _add(point, point)
+        s >>= 1
+    return result
+
+
+def _equal(a, b) -> bool:
+    return (a[0] * b[2] - b[0] * a[2]) % _P == 0 and (a[1] * b[2] - b[1] * a[2]) % _P == 0
+
+
+def _decompress(data: bytes):
+    if len(data) != 32:
+        return None
+    y = int.from_bytes(data, "little")
+    sign = y >> 255
+    y &= (1 << 255) - 1
+    x = _recover_x(y, sign)
+    return None if x is None else (x, y, 1, x * y % _P)
+
+
+def ed25519_verify(public: bytes, message: bytes, signature: bytes) -> bool:
+    """A assinatura `signature` de `message` foi feita pela chave privada de `public`?"""
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    point_a = _decompress(public)
+    point_r = _decompress(signature[:32])
+    if point_a is None or point_r is None:
+        return False
+    s = int.from_bytes(signature[32:], "little")
+    if s >= _Q:
+        return False
+    h = int.from_bytes(hashlib.sha512(signature[:32] + public + message).digest(), "little") % _Q
+    return _equal(_mul(s, _G), _add(point_r, _mul(h, point_a)))
+
+
+class UpdateError(Exception):
+    pass
+
+
+def version_tuple(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def _download(url: str, limit: int) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with _OPENER.open(request, timeout=30) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise UpdateError("arquivo grande demais")
+    return data
+
+
+def update_self(server: str, path: str | None = None, signing_key: str | None = None) -> str:
+    """Baixa o agente do Log Analyzer e troca este arquivo, se a assinatura e a versão conferirem."""
+    path = path or os.path.abspath(__file__)
+    key = base64.b64decode(signing_key or AGENT_SIGNING_KEY)
+    base = server.rstrip("/")
+    try:
+        new = _download(base + "/agent.py", MAX_AGENT_BYTES)
+        signature = base64.b64decode(_download(base + "/agent.py.sig", 1024).strip(), validate=True)
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        raise UpdateError(f"não deu para baixar a atualização ({err})") from None
+    if not ed25519_verify(key, new, signature):
+        raise UpdateError("assinatura inválida: a atualização foi recusada (o arquivo não é o publicado)")
+    found = re.search(rb'^AGENT_VERSION = "([0-9.]{1,20})"$', new, re.M)
+    if not found:
+        raise UpdateError("o arquivo assinado não diz a versão")
+    new_version = found[1].decode()
+    if version_tuple(new_version) <= version_tuple(AGENT_VERSION):
+        return f"já está na versão mais nova ({AGENT_VERSION})"     # nem a mesma, nem uma mais velha
+    tmp = path + ".novo"
+    with open(tmp, "wb") as f:
+        f.write(new)
+    os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+    return f"atualizado de {AGENT_VERSION} para {new_version}"
 
 
 # --- Bloqueio pelo painel ------------------------------------------------------------------------
@@ -575,6 +730,12 @@ def send(server: str, key: str, lines: list[str], timeout: float = 20,
     except urllib.error.HTTPError as err:
         if err.code == 401:
             raise InvalidKey from err
+        if err.code == 429:
+            try:
+                seconds = float(err.headers.get("Retry-After", "5"))
+            except ValueError:
+                seconds = 5.0
+            raise Throttled(min(max(seconds, 1.0), 60.0)) from err
         if 300 <= err.code < 400:
             raise RedirectRefused(err.headers.get("Location", "?")) from err
         raise
@@ -647,6 +808,13 @@ def run(server: str, key: str, log_path: str | None, interval: float, once: bool
                 return 0
             if once:
                 continue
+        except Throttled as err:
+            print(f"O Log Analyzer pediu para esperar {err.seconds:.0f} s (limite da chave). Nada se perde.",
+                  file=sys.stderr)
+            if once:
+                return 1
+            time.sleep(err.seconds)
+            continue
         except JournalError as err:
             print(f"journald: {err}", file=sys.stderr)
             return 1
@@ -690,6 +858,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="arquivo isca: quem o abrir é avisado (crie o arquivo antes; rearme com touch)")
     parser.add_argument("--bloquear", action="store_true",
                         help="aplica no firewall (nftables) os IPs bloqueados pelo painel; precisa de CAP_NET_ADMIN")
+    parser.add_argument("--atualizar", action="store_true",
+                        help="baixa o agente do Log Analyzer e se troca por ele, se a assinatura e a versão conferirem")
+    parser.add_argument("--versao", action="version", version=f"log-analyzer-agent {AGENT_VERSION}")
     parser.add_argument("--chave", help="chave da aplicação (prefira a variável LA_CHAVE)")
     parser.add_argument("--intervalo", type=float, default=5, help="segundos entre verificações (padrão: 5)")
     parser.add_argument("--uma-vez", action="store_true", help="envia o que houver de novo e sai")
@@ -697,6 +868,16 @@ def main(argv: list[str] | None = None) -> int:
                         help="na primeira execução, ignora o que já está no arquivo e envia só o que chegar depois")
     args = parser.parse_args(argv)
 
+    if args.atualizar:
+        parsed = urlparse(args.servidor)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            parser.error("--servidor precisa começar com http:// ou https://")
+        try:
+            print(update_self(args.servidor))
+            return 0
+        except (UpdateError, OSError) as err:
+            print(f"Atualização: {err}", file=sys.stderr)
+            return 1
     if bool(args.arquivo) == bool(args.journald):
         parser.error("informe --arquivo ou --journald (um dos dois)")
     if args.intervalo < 1:

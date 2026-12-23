@@ -51,6 +51,7 @@ Disallow: {{ c.token }}
   {% endif %}
   <form method="post" action="{{ url_for('watch.delete_canary', canary_id=c.id) }}" class="field" data-confirm="Excluir a isca {{ c.label }}? Tire o arquivo ou o endereço do servidor também.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% set confirm_id = "isca-" ~ c.id %}{% set confirm_optional = False %}{% include "_confirm_2fa.html" %}
     <button class="btn small danger" type="submit">Excluir isca</button>
   </form>
   {% else %}

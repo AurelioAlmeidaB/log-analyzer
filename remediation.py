@@ -409,6 +409,19 @@ REMEDIATION = {
         ],
         "commands": ["last -i | head -20"],
     },
+    "agent_flood": {
+        "title": "Chave do agente mandando muito mais do que o normal",
+        "severity": "alto",
+        "why": ("A chave passou do limite de linhas ou de envios por minuto. Pode ser tráfego fora do normal no "
+                "servidor, ou a chave vazou e alguém está mandando linhas falsas para encher o sistema ou criar "
+                "alertas falsos."),
+        "steps": [
+            "Veja se o servidor está com movimento fora do normal (ataque grande, robô, erro em loop).",
+            "Se não está, gere uma nova chave na página da aplicação e atualize o agente: a antiga para na hora.",
+            "Se o movimento é normal e grande, aumente o limite de linhas por minuto da aplicação.",
+        ],
+        "commands": ["sudo wc -l /var/log/auth.log /var/log/nginx/access.log", "sudo tail -f /var/log/nginx/access.log"],
+    },
     "file_critical": {
         "title": "Mudança perigosa em arquivo do sistema",
         "severity": "critico",

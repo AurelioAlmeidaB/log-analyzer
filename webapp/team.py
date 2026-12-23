@@ -15,7 +15,7 @@ import time
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 
 from . import mailer
-from .auth import EMAIL_RE
+from .auth import EMAIL_RE, confirmation_problem
 from .db import get_db
 from .security import (ROLE_LABELS, ROLE_RANK, audit, login_required, require, switch_org, token_hash,
                        current_user, load_memberships)
@@ -68,6 +68,9 @@ AUDIT_LABELS = {
     "isca_criada": "criou a isca",
     "conta_excluida": "uma conta foi excluída:",
     "ip_bloqueado": "bloqueou o IP",
+    "login_novo": "entrou de um lugar novo:",
+    "limite_alterado": "mudou o limite da chave de",
+    "nao_fui_eu": "disse \"não fui eu\" e derrubou as sessões:",
     "ip_desbloqueado": "desbloqueou o IP",
     "bloqueio_automatico": "deixou o bloqueio automático",
     "isca_excluida": "excluiu a isca",
@@ -134,6 +137,8 @@ def invite():
         return _team_page(error="Digite um e-mail válido.")
     if role not in ROLE_LABELS:
         return _team_page(error="Escolha um papel.")
+    if role == "admin" and (problem := confirmation_problem()):     # convidar admin dá controle total
+        return _team_page(error=problem)
     member = db.execute("SELECT 1 FROM memberships m JOIN users ON users.id = m.user_id "
                         "WHERE m.org_id = ? AND users.email = ?", (g.org["id"], email)).fetchone()
     if member:
@@ -187,6 +192,9 @@ def change_role(user_id: int):
         abort(400)
     if member["role"] == "admin" and role != "admin" and _admin_count(g.org["id"]) == 1:
         flash("A organização precisa de pelo menos um administrador.", "error")
+        return redirect(url_for("team.index"))
+    if role == "admin" and role != member["role"] and (problem := confirmation_problem()):
+        flash(problem, "error")
         return redirect(url_for("team.index"))
     if role != member["role"]:
         db = get_db()

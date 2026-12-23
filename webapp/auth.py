@@ -93,6 +93,29 @@ def password_problem(password: str, email: str) -> str | None:
     return None
 
 
+def confirmation_problem() -> str | None:
+    """Ações perigosas pedem o código do app autenticador de novo (campo code_2fa).
+
+    Quem roubou só o cookie da sessão não consegue apagar dados, trocar a chave do agente,
+    desviar ou calar os avisos, nem se dar poderes de administrador. None: confirmado.
+    """
+    user = g.user
+    key = f"confirmar:{user['id']}"
+    wait = retry_after(key, CODE_LIMIT, WINDOW)
+    if wait:
+        return f"Muitos códigos errados. Tente de novo em {wait_text(wait)}."
+    try:
+        secret = crypto.decrypt(user["totp_secret"])
+    except Exception:  # noqa: BLE001 - segredo ilegível: não confirma
+        secret = None
+    if not secret or totp.verify(secret, request.form.get("code_2fa", ""), last_step=0) is None:
+        record_failure(key)
+        return ("Ação protegida: confirme com o código de 6 dígitos do app autenticador "
+                "(ele muda a cada 30 segundos). Nada foi feito.")
+    clear_failures(key)
+    return None
+
+
 def wait_text(seconds: int) -> str:
     minutes = math.ceil(seconds / 60)
     return f"{minutes} minuto" if minutes == 1 else f"{minutes} minutos"
@@ -258,6 +281,9 @@ def setup_2fa():
             db.commit()
             next_url = session.get("next")
             start_session(uid)
+            from . import devices
+
+            devices.check_login(user, first=True)          # o primeiro aparelho só ensina
             return render_template("auth/recovery_codes.html", codes=codes, first_time=True,
                                    next=next_url or url_for("monitor.index"))
     return _setup_page(user, secret, url_for("auth.setup_2fa"), error, reset=False)
@@ -327,6 +353,10 @@ def verify_2fa():
                 clear_failures(key)
                 next_url = session.get("next")
                 start_session(uid)
+                from . import devices
+
+                devices.check_login(db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone(),
+                                    recovery=used_recovery)
                 if used_recovery:
                     flash(f"Você entrou com um código de recuperação. Restam {_recovery_left(uid)}. "
                           "Se perdeu o celular, troque o app autenticador em Conta.", "warn")
@@ -362,6 +392,10 @@ def delete_account():
     if request.form.get("confirm", "").strip() != "EXCLUIR" or not _check_password(
             user["password_hash"], request.form.get("password", "")):
         flash("Para excluir a conta, digite EXCLUIR e a sua senha.", "error")
+        return redirect(url_for("auth.account") + "#excluir")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
         return redirect(url_for("auth.account") + "#excluir")
     db = get_db()
     orgs = db.execute("SELECT m.org_id, m.role, orgs.name, (SELECT COUNT(*) FROM memberships x WHERE x.org_id = m.org_id) "

@@ -164,6 +164,19 @@ sh deploy/restaurar.sh backups/log-analyzer-....labk       # confere o backup e 
 
 ---
 
+## A chave de assinatura do agente
+
+A atualização automática dos agentes só aceita um `agent.py` assinado com a sua chave privada Ed25519. Ela fica em `~/.config/log-analyzer/assinatura-agente.pem`, no computador de quem publica, e **nunca no servidor nem no repositório**.
+
+- **Guarde uma cópia** num gerenciador de senhas. Sem ela, nenhuma versão nova chega aos agentes já instalados, que teriam de ser reinstalados com uma chave nova.
+- **Se ela vazar**, gere outra (`python deploy/assinar_agente.py --gerar-chave` com outro caminho em `LA_CHAVE_ASSINATURA`). Depois publique uma versão nova do agente com a chave nova embutida, assinada ainda com a antiga.
+- **Para publicar uma versão do agente:**
+  1. aumente `AGENT_VERSION`;
+  2. rode `python deploy/assinar_agente.py`;
+  3. faça o commit do `agent.py` e do `agent.py.sig`.
+
+  Os servidores pegam a versão nova em até 1 dia (ou na hora, com `sudo systemctl start log-analyzer-atualizador`).
+
 ## Atualizar
 
 ```bash
@@ -212,6 +225,10 @@ Na página da aplicação, **Conferir agora** confere o selo de integridade das 
 | Perder tudo | backup diário cifrado e conferido, copiado para fora da VPS |
 | Invasor deixar uma porta de volta | arquivos críticos vigiados a cada 5 min: conta com UID 0, chave nova do root e ld.so.preload são alerta crítico |
 | Invasor procurando senhas | credencial isca e arquivo isca: qualquer uso é invasão confirmada |
+| Cookie de sessão roubado | apagar dados, trocar chave, calar ou desviar avisos e criar administrador pedem o código do 2FA de novo |
+| Alguém entrar na sua conta | e-mail de login novo com o link "não fui eu", que derruba todas as sessões |
+| Chave do agente vazar e inundar o sistema | limite de linhas e envios por chave; o excesso vira alerta |
+| Agente falso enviado aos servidores | atualização só aceita versão assinada com a sua chave privada (fora do servidor) e mais nova |
 | Vazar dados de alguém | tokens fora dos endereços e dos logs, nada em cache, avisos sem detalhe privado, dados velhos apagados sozinhos, exclusão da própria conta; um teste tenta todas as rotas como anônimo e como outra organização |
 | Alguém mexer no log guardado | selo de integridade encadeado em cada linha, conferido todo dia; se quebrar, alerta crítico |
 | O próprio Log Analyzer cair | sinal a cada 5 min para o Healthchecks.io, que avisa se parar; outro sinal para o backup |

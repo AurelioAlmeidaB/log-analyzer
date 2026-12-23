@@ -98,6 +98,12 @@ def report_files():
     app = app_for_key(request.headers.get("Authorization", ""))
     if app is None:
         return jsonify(erro="chave inválida"), 401
+    from . import agentlimit
+
+    wait = agentlimit.take(app, 0)
+    if wait:
+        agentlimit.flood(app)
+        return jsonify(erro="limite de envio da chave passou", espere=wait), 429, {"Retry-After": str(int(wait + 0.999))}
     payload = request.get_json(silent=True)
     changes = _parse_changes(payload)
     if changes is None:
@@ -213,6 +219,11 @@ def delete_canary(canary_id: int):
     row = db.execute("SELECT * FROM canaries WHERE id = ? AND org_id = ?", (canary_id, g.org["id"])).fetchone()
     if row is None:
         abort(404)
+    from .auth import confirmation_problem
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("watch.canaries_page"))
     db.execute("DELETE FROM canaries WHERE id = ?", (canary_id,))
     audit("isca_excluida", row["label"])
     db.commit()

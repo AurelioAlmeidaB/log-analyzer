@@ -230,6 +230,13 @@ def remove(block_id: int):
 def toggle_auto():
     require("manage_apps")
     on = request.form.get("auto") == "1"
+    if on:                                # ligar dá ao sistema o poder de bloquear sozinho
+        from .auth import confirmation_problem
+
+        problem = confirmation_problem()
+        if problem:
+            flash(problem, "error")
+            return redirect(url_for("blocking.page"))
     db = get_db()
     db.execute("UPDATE orgs SET auto_block = ? WHERE id = ?", (int(on), g.org["id"]))
     audit("bloqueio_automatico", "ligado" if on else "desligado")

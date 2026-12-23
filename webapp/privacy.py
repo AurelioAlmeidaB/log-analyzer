@@ -72,6 +72,9 @@ def prune(now: float) -> None:
     from . import logins
 
     logins.prune(now)
+    db.execute("DELETE FROM login_alerts WHERE expires_at < ?", (now - 86400,))
+    db.execute("DELETE FROM login_devices WHERE last_seen < ?", (now - 365 * 86400,))
+    db.commit()
     db.commit()
 
 
@@ -160,6 +163,11 @@ def delete():
         return redirect(url_for("team.index"))
     if not _check_password(g.user["password_hash"], request.form.get("password", "")):
         flash("Senha incorreta. A organização não foi excluída.", "error")
+        return redirect(url_for("team.index"))
+    from .auth import confirmation_problem
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
         return redirect(url_for("team.index"))
     db = get_db()
     apps = db.execute("SELECT COUNT(*) FROM apps WHERE org_id = ?", (org["id"],)).fetchone()[0]

@@ -6,7 +6,7 @@
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 [![Testes](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml/badge.svg)](https://github.com/AurelioAlmeidaB/log-analyzer/actions/workflows/testes.yml)
-![379 testes](https://img.shields.io/badge/testes-379-2ea44f)
+![399 testes](https://img.shields.io/badge/testes-399-2ea44f)
 ![Analisador](https://img.shields.io/badge/analisador-sem%20depend%C3%AAncias-555)
 ![Docker](https://img.shields.io/badge/Docker-HTTPS%20autom%C3%A1tico-2496ED?logo=docker&logoColor=white)
 
@@ -413,6 +413,7 @@ O agente (`agent.py`) usa só a biblioteca padrão e:
 | `--journald` | lê o journal do systemd em vez de um arquivo (servidores sem `/var/log/auth.log`: Fedora, Arch, RHEL, Debian mínimo) |
 | `--vigiar` | confere a cada 5 min os arquivos críticos (passwd, shadow, sudoers, chaves SSH, cron, serviços, ld.so.preload); só saem caminho, hash e nomes de conta e chaves que mudaram |
 | `--vigiar-arquivo CAMINHO` | mais um arquivo (ou padrão com `*`) para vigiar |
+| `--atualizar` | troca-se pela versão publicada, só se estiver assinada com a chave embutida e for mais nova (o timer do systemd roda todo dia) |
 | `--bloquear` | aplica no firewall (nftables, tabela própria) os IPs bloqueados pelo painel; precisa de `CAP_NET_ADMIN` |
 | `--isca CAMINHO` | arquivo isca: quem o abrir é avisado (rearme com `touch`) |
 | `--identificador NOME` | com `--journald`: programa a ler (repita para vários; padrão: sshd, sudo, su, useradd, usermod, passwd...) |
@@ -623,6 +624,49 @@ Logs têm dados pessoais (IPs, nomes de usuário). Na página **Equipe**:
 - **Baixar todos os dados:** um `.zip` com membros, aplicações, alertas, histórico, atividade e logs, sem chaves, senhas ou tokens.
 - **Excluir a organização:** pede o nome e a senha e apaga tudo em cascata. As contas dos membros continuam.
 
+### Proteção da sua conta
+
+A conta que entra em todas as organizações é o alvo mais valioso.
+
+- **Ações perigosas pedem o código do app de novo:**
+  - excluir aplicação ou organização;
+  - trocar a chave do agente e apagar logs;
+  - ligar o bloqueio automático;
+  - tornar alguém administrador (promover ou convidar);
+  - mudar os avisos e o Telegram;
+  - excluir isca e excluir a própria conta.
+
+  Quem roubou só o cookie da sessão não consegue apagar provas, calar ou desviar os avisos, nem se dar poderes. Códigos errados têm limite de tentativas.
+- **Aviso de login novo:** quando a conta entra de uma rede ou navegador nunca visto, ou com um código de recuperação, sai um e-mail com hora, IP e navegador. O link **"Não fui eu"** derruba na hora todas as sessões. Ele vale 7 dias e uma vez só, e o token sai do endereço ao ser aberto.
+- **Limite por chave do agente:**
+  - por padrão, 60 mil linhas e 600 envios por minuto, ajustável por aplicação;
+  - uma chave vazada não inunda o sistema nem cria alertas falsos em massa;
+  - o excesso recebe "espere N segundos" (429): o agente de verdade espera e não perde linha;
+  - vira o alerta "chave pode ter vazado", no máximo uma vez por hora.
+
+### Agentes: versão e atualização assinada
+
+- **Versão de cada agente no painel**, com aviso de desatualizado e item na prontidão.
+- **Atualização automática, mas só do que você assinou:** um timer do systemd (`log-analyzer-atualizador`) roda `agent.py --atualizar` todo dia e troca o agente só se
+  - o arquivo estiver **assinado com a chave Ed25519** embutida no agente instalado;
+  - a versão for **mais nova** (uma versão velha assinada não serve: protege contra rebaixamento).
+- **A chave privada não fica no servidor:** fica com quem publica, em `~/.config/log-analyzer/`. Mesmo quem invadir o Log Analyzer não consegue mandar um agente falso para os servidores dos amigos.
+- **O agente que fica rodando continua sem poder mudar o próprio código:** quem troca o arquivo é o atualizador, num serviço separado e isolado.
+- **Verificação sem dependências:** a assinatura é conferida com a implementação de referência da RFC 8032, só com a biblioteca padrão. Ela foi testada contra os vetores oficiais da RFC e contra a biblioteca `cryptography`.
+- **A CI recusa um `agent.py` que mudou sem ser assinado de novo.**
+
+Chave pública de assinatura do agente (confira se é a mesma que a página da aplicação mostra):
+
+```
+f0pz9efZVp4U5ywQXEl0I5galyJV8HDkFcs9Swn8/AI=
+```
+
+Para publicar uma versão nova do agente:
+
+1. Mude o `agent.py` e aumente `AGENT_VERSION`.
+2. Rode `python deploy/assinar_agente.py`, que usa a chave privada.
+3. Faça o commit do `agent.py` e do `agent.py.sig`.
+
 ### Privacidade: o que nunca sai
 
 Uma ferramenta que guarda os logs dos seus amigos precisa provar que não vaza nada. Cada ponto abaixo tem teste automático:
@@ -718,12 +762,12 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | Verificação | O que garante |
 |---|---|
 | Analisador sem dependências | os testes passam só com a biblioteca padrão, e a linha de comando funciona nos logs de exemplo |
-| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 379 testes, a análise estática e cobertura de pelo menos 85% |
+| Testes completos no Python 3.11, 3.12, 3.13 e 3.14 | os 399 testes, a análise estática e cobertura de pelo menos 85% |
 | Segurança | bandit sem achados de gravidade alta e pip-audit sem vulnerabilidades conhecidas, inclusive nas bibliotecas de produção |
 | Interface no navegador | Chromium de verdade (Playwright) cadastra com 2FA, envia log, abre o painel, faz a triagem, baixa evidências e confere as telas no celular; qualquer erro de JavaScript ou da CSP reprova |
 | Imagem Docker | a imagem é construída, sobe só leitura e sem root, e precisa ficar saudável; a configuração do `docker compose` é validada |
 
-**379 testes:**
+**399 testes:**
 
 | Arquivo | Testes | O que cobre |
 |---|:---:|---|
@@ -741,6 +785,7 @@ As ferramentas de qualidade ficam em `requirements-dev.txt`:
 | `test_db_apps.py` | 4 | aplicação de banco de dados de ponta a ponta e a migração que a permite sem perder dados |
 | `test_watch.py` | 21 | arquivos críticos (UID 0, chave nova, ld.so.preload, arquivo sem permissão de leitura, conteúdo que nunca sai), iscas de credencial, endereço e arquivo, separação por organização |
 | `test_response.py` | 21 | bloqueio (só IPs entram no firewall, proteções, agente recebe só a lista, automático, permissões), IP novo numa conta (aprende, mesma rede, invasão não ensina), resumo semanal (segunda 8h, uma vez por semana, sem detalhe privado) |
+| `test_hardening.py` | 20 | Ed25519 (vetores da RFC 8032, contra a cryptography, entradas malformadas), atualização assinada (aceita só assinada e mais nova; recusa adulterada, de outra chave e rebaixamento), 2FA nas ações perigosas, aviso de login novo e "não fui eu", limite por chave, versão do agente |
 | `test_leaks.py` | 9 | todas as rotas como anônimo e como outra organização, sem cache, token fora do endereço, avisos sem detalhe privado, e-mail mascarado no log, excluir a própria conta, limpeza de dados velhos |
 | `test_incident.py` | 14 | veredito (provável, confirmada, sinais de cautela), fases e gráfico, passos do roteiro, invasão só fecha com revisão, relatório, invasões em andamento, prontidão, aviso de invasão confirmada |
 | `test_detection.py` | 10 | brute force pela janela de tempo, o que o atacante faz depois de entrar, painel de uma botnet |
@@ -849,6 +894,8 @@ webapp/
   watch.py                arquivos críticos vigiados pelo agente e iscas
   blocking.py             bloqueio pelo painel: lista de IPs por organização, proteções, automático
   logins.py               de onde cada conta costuma entrar; alerta de IP novo
+  devices.py              aviso de login novo na sua conta e o link "não fui eu"
+  agentlimit.py           limite de linhas e envios por chave do agente
   weekly.py               resumo semanal por e-mail e Telegram
   playbooks.py            roteiros de resposta por tipo de invasão (conter, investigar, erradicar, recuperar, aprender)
   privacy.py              retenção, exportação e exclusão dos dados da organização
@@ -861,13 +908,14 @@ webapp/
   db.py                   esquema e migrações do SQLite
   totp.py                 2FA (RFC 6238) só com a biblioteca padrão
   templates/, static/     páginas
-tests/                    379 testes (unittest)
+tests/                    399 testes (unittest)
 sample_auth.log           log SSH de exemplo
 sample_access.log         log nginx de exemplo
 sample_mysql.log, sample_postgres.log  logs de banco de dados de exemplo
 Dockerfile                imagem de produção: gunicorn, sem root
 docker-compose.yml        o site atrás do Caddy, com HTTPS automático
-deploy/                   Caddyfile, backup.sh e restaurar.sh
+deploy/                   Caddyfile, backup.sh, restaurar.sh e assinar_agente.py
+agent.py.sig              assinatura Ed25519 do agent.py (atualização automática dos agentes)
 .env.example              modelo da configuração de produção
 DEPLOY.md                 guia para colocar no ar
 ```

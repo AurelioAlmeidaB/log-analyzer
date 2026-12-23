@@ -31,6 +31,8 @@ jobs:
           python-version: "3.12"
       - name: Testes só com a biblioteca padrão
         run: python -m unittest -v
+      - name: O agent.py publicado está assinado (atualização automática dos agentes)
+        run: python deploy/assinar_agente.py --conferir
       - name: Linha de comando nos logs de exemplo
         run: |
           python log_analyzer.py sample_auth.log --html /tmp/painel.html

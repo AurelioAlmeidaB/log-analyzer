@@ -42,6 +42,12 @@ class WebAppTestCase(unittest.TestCase):
         client = client or self.client
         data = dict(data or {})
         data.setdefault("csrf_token", self.csrf(client))
+        # Ações perigosas pedem o código do app de novo: quem está logado digita, como a pessoa faria.
+        email = getattr(self, "_who", {}).get(id(client))
+        if email and "code_2fa" not in data and kwargs.get("content_type") != "multipart/form-data":
+            row = self.db().execute("SELECT totp_secret FROM users WHERE email = ?", (email,)).fetchone()
+            if row and row["totp_secret"]:
+                data["code_2fa"] = self.code(email)
         return client.post(url, data=data, **kwargs)
 
     def db(self):
@@ -62,6 +68,9 @@ class WebAppTestCase(unittest.TestCase):
     def signup(self, email="maria@exemplo.com", client=None):
         """Cadastro completo com 2FA. Devolve os códigos de recuperação."""
         client = client or self.client
+        if not hasattr(self, "_who"):
+            self._who = {}
+        self._who[id(client)] = email
         response = self.post("/cadastro", {"email": email, "password": PASSWORD, "confirm": PASSWORD}, client=client)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.location.endswith("/2fa/configurar"))
@@ -72,6 +81,9 @@ class WebAppTestCase(unittest.TestCase):
 
     def login(self, email="maria@exemplo.com", password=PASSWORD, code_offset=1, client=None):
         client = client or self.client
+        if not hasattr(self, "_who"):
+            self._who = {}
+        self._who[id(client)] = email
         response = self.post("/entrar", {"email": email, "password": password}, client=client)
         if response.status_code != 302 or not response.location.endswith("/entrar/codigo"):
             return response

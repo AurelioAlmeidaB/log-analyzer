@@ -111,6 +111,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div><label for="del-confirm">Digite EXCLUIR</label><input id="del-confirm" name="confirm" type="text" autocomplete="off" required></div>
     <div><label for="del-password">Sua senha</label><input id="del-password" name="password" type="password" autocomplete="current-password" required></div>
+{% set confirm_id, confirm_optional = "excluir-conta", False %}{% include "_confirm_2fa.html" %}
     <div><button class="btn danger" type="submit">Excluir minha conta</button></div>
   </form>
 </section>

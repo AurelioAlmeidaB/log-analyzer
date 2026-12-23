@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from datetime import datetime, timezone
@@ -19,11 +20,13 @@ from datetime import datetime, timezone
 from flask import (Blueprint, Response, abort, current_app, flash, g, get_flashed_messages, jsonify, redirect,
                    render_template, request, send_file, url_for)
 
-from . import analysis, integrity, notify
+from . import agentlimit, analysis, integrity, notify
 from .analysis import PROJECT_ROOT
 from .db import get_db
+from .auth import confirmation_problem
 from .security import audit, csp_nonce, login_required, require, switch_org
 
+from agent import AGENT_SIGNING_KEY, AGENT_VERSION  # noqa: E402
 from dashboard import KIND_NAMES, render_html  # noqa: E402  (a raiz do projeto entra no sys.path em analysis)
 from log_analyzer import detect_kind  # noqa: E402
 
@@ -146,6 +149,9 @@ def _detail(app, new_key: str | None = None):
     return render_template("apps/detail.html", app=app, kinds=KINDS, line_count=count, new_key=new_key,
                            server=server, log_hint=LOG_HINT[app["kind"]],
                            summary=summary, status=agent_status(app), open_alerts=open_alerts,
+                           agent_version=AGENT_VERSION, outdated=agent_outdated(app),
+                           self_updates=agent_self_updates(app),
+                           signing_key=AGENT_SIGNING_KEY, limit_choices=agentlimit.LIMIT_CHOICES,
                            file_events=db.execute("SELECT * FROM file_events WHERE app_id = ? ORDER BY id DESC LIMIT 10",
                                                   (app["id"],)).fetchall(),
                            status_labels=STATUS_LABELS)
@@ -274,6 +280,10 @@ def upload(app_id: int):
 @login_required
 def rotate_key(app_id: int):
     app = _get_app(app_id, "manage_apps")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("monitor.detail", app_id=app_id))
     key, key_hash, hint = _new_api_key()
     db = get_db()
     db.execute("UPDATE apps SET api_key_hash = ?, api_key_hint = ? WHERE id = ?", (key_hash, hint, app["id"]))
@@ -286,6 +296,10 @@ def rotate_key(app_id: int):
 @login_required
 def clear_lines(app_id: int):
     app = _get_app(app_id, "manage_apps")
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("monitor.detail", app_id=app_id))
     db = get_db()
     integrity.clear(db, app["id"])
     db.execute("UPDATE apps SET version = version + 1 WHERE id = ?", (app["id"],))
@@ -301,6 +315,10 @@ def delete_app(app_id: int):
     app = _get_app(app_id, "manage_apps")
     if request.form.get("confirm_name", "").strip() != app["name"]:
         flash("Digite o nome da aplicação exatamente como está para excluir.", "error")
+        return redirect(url_for("monitor.detail", app_id=app_id))
+    problem = confirmation_problem()
+    if problem:
+        flash(problem, "error")
         return redirect(url_for("monitor.detail", app_id=app_id))
     db = get_db()
     db.execute("DELETE FROM apps WHERE id = ?", (app["id"],))
@@ -327,6 +345,46 @@ def app_for_key(auth: str):
     return app if app is not None and hmac.compare_digest(app["api_key_hash"], key_hash) else None
 
 
+@bp.route("/agent.py.sig")
+def agent_signature():
+    """Assinatura Ed25519 do agent.py: o atualizador do agente só aceita o arquivo se ela conferir."""
+    return send_file(PROJECT_ROOT / "agent.py.sig", mimetype="text/plain")
+
+
+def agent_outdated(app) -> bool:
+    from agent import version_tuple
+
+    try:
+        return bool(app["agent_version"]) and version_tuple(app["agent_version"]) < version_tuple(AGENT_VERSION)
+    except ValueError:
+        return True
+
+
+def agent_self_updates(app) -> bool:
+    """A versão instalada já tem o atualizador assinado (1.3 em diante)?"""
+    from agent import version_tuple
+
+    try:
+        return bool(app["agent_version"]) and version_tuple(app["agent_version"]) >= (1, 3)
+    except ValueError:
+        return False
+
+
+@bp.route("/apps/<int:app_id>/limite", methods=["POST"])
+@login_required
+def set_limit(app_id: int):
+    app = _get_app(app_id, "manage_apps")
+    limit = request.form.get("max_lines_per_min", type=int)
+    if limit not in agentlimit.LIMIT_CHOICES:
+        abort(400)
+    db = get_db()
+    db.execute("UPDATE apps SET max_lines_per_min = ? WHERE id = ?", (limit, app["id"]))
+    audit("limite_alterado", f"{app['name']}: {agentlimit.LIMIT_CHOICES[limit]} linhas por minuto")
+    db.commit()
+    flash(f"Limite da chave: {agentlimit.LIMIT_CHOICES[limit]} linhas por minuto.")
+    return redirect(url_for("monitor.detail", app_id=app_id))
+
+
 @bp.route("/api/ingest", methods=["POST"])
 def ingest():
     """Recebe linhas do agente. Autenticação: Authorization: Bearer <chave da aplicação>."""
@@ -336,13 +394,20 @@ def ingest():
     lines = request.get_data(cache=False).decode("utf-8", errors="replace").splitlines()
     if len(lines) > MAX_INGEST_LINES:
         return jsonify(erro=f"no máximo {MAX_INGEST_LINES} linhas por envio"), 413
+    wait = agentlimit.take(app, len(lines))
+    if wait:
+        agentlimit.flood(app)
+        return jsonify(erro="limite de envio da chave passou: espere e mande de novo", espere=wait), 429, \
+            {"Retry-After": str(int(wait + 0.999))}
+    version = re.match(r"log-analyzer-agent/([\d.]{1,20})$", request.headers.get("User-Agent", ""))
     # Sinal de vida: o agente manda um envio vazio de tempos em tempos, e o intervalo no
     # cabeçalho. Sem sinal por muito tempo, notify.check_silence abre um alerta.
     heartbeat = request.headers.get("X-LA-Heartbeat", type=int)
     heartbeat = min(max(heartbeat, 10), 3600) if heartbeat else None
     db = get_db()
-    db.execute("UPDATE apps SET agent_seen_at = ?, agent_heartbeat = COALESCE(?, agent_heartbeat) WHERE id = ?",
-               (time.time(), heartbeat, app["id"]))
+    db.execute("UPDATE apps SET agent_seen_at = ?, agent_heartbeat = COALESCE(?, agent_heartbeat), "
+               "agent_version = COALESCE(?, agent_version) WHERE id = ?",
+               (time.time(), heartbeat, version[1] if version else None, app["id"]))
     db.commit()
     received = _store_lines(app["id"], lines, "agente")
     if received:

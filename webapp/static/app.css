@@ -318,3 +318,7 @@ textarea { width: 100%; font: inherit; color: var(--ink); background: var(--page
 }
 
 .weekly-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 8px 0 0; }
+
+.confirm-2fa { display: flex; flex-direction: column; gap: 4px; max-width: 260px; }
+.confirm-2fa .code-input, .small-code { font-family: ui-monospace, monospace; letter-spacing: .15em; }
+.small-code { width: 7.5em !important; flex: 0 0 auto !important; padding: 5px 8px; }

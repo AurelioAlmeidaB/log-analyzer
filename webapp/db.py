@@ -368,6 +368,32 @@ ALTER TABLE notify_settings ADD COLUMN weekly INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE notify_settings ADD COLUMN weekly_sent_at REAL NOT NULL DEFAULT 0;
 """
 
+# Versão 12: aparelhos de onde cada pessoa entra no Log Analyzer (devices.py), limite por chave do
+# agente e a versão do agente de cada aplicação.
+MIGRATIONS[12] = """
+CREATE TABLE login_devices (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    net        TEXT NOT NULL,             -- rede do IP (/24 ou /48), não o IP exato
+    browser    TEXT NOT NULL,             -- "Firefox no Linux"
+    first_seen REAL NOT NULL,
+    last_seen  REAL NOT NULL,
+    PRIMARY KEY (user_id, net, browser)
+);
+CREATE TABLE login_alerts (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,      -- link "não fui eu", só o hash
+    ip         TEXT NOT NULL,
+    browser    TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    used_at    TEXT
+);
+ALTER TABLE apps ADD COLUMN max_lines_per_min INTEGER NOT NULL DEFAULT 60000;
+ALTER TABLE apps ADD COLUMN flood_alert_at REAL;
+ALTER TABLE apps ADD COLUMN agent_version TEXT;
+"""
+
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:

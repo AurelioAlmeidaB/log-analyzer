@@ -17,7 +17,8 @@ from tests.test_webapp import PASSWORD
 
 PUBLIC = {"static", "auth.login", "auth.register", "auth.forgot_password", "auth.reset_link", "auth.reset_password",
           "auth.verify_2fa", "auth.setup_2fa", "monitor.agent_script", "monitor.health", "team.accept",
-          "monitor.ingest", "watch.report_files"}
+          "monitor.ingest", "watch.report_files", "monitor.agent_signature", "devices.not_me_link",
+          "devices.not_me"}
 ATTACKER_IP = "203.0.113.66"
 
 

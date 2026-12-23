@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Não fui eu{% endblock %}
+{% block body %}
+<main class="auth" id="conteudo">
+  <div class="card">
+    {% if invalid %}
+    <h1>Link inválido</h1>
+    <p class="sub">O link não existe, já foi usado ou passou de 7 dias. Se ainda acha que alguém entrou na sua conta, entre e use "Encerrar as outras" em Conta, e troque a senha.</p>
+    <p class="field"><a class="btn block" href="{{ url_for('auth.login') }}">Entrar</a></p>
+    {% else %}
+    <h1>Não foi você?</h1>
+    <p class="sub">Um login entrou na conta <strong>{{ alert.email }}</strong> do IP <span class="mono">{{ alert.ip }}</span> ({{ alert.browser }}).</p>
+    <form method="post" class="field">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn danger block" type="submit">Derrubar todas as sessões agora</button>
+    </form>
+    <p class="hint">Depois, troque a senha e o app autenticador: quem entrou tinha os dois.</p>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}
