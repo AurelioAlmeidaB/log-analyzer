@@ -2,5 +2,5 @@
 -r requirements.txt
 coverage>=7.6     # cobertura dos testes
 ruff>=0.8         # análise estática
-bandit>=1.8       # falhas de segurança no código
+bandit>=1.9.4       # falhas de segurança no código
 pip-audit>=2.7    # vulnerabilidades conhecidas nas bibliotecas
